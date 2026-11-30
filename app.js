@@ -1019,6 +1019,7 @@ createApp({
     // =========================================================================
     const leaveRecords = ref([]);
     const showLeaveModal = ref(false);
+    const editingLeaveId = ref(null);
     const leaveForm = ref({
       guardNo: 1,
       guardCode: '',
@@ -1048,6 +1049,46 @@ createApp({
       }
     }
 
+    function persistLeaveUpdate(record) {
+      if (CLOUD_ENABLED) {
+        cloudWrite(fbDb.collection('leaveRecords').doc(String(record.id)).set(plain(record)));
+      } else {
+        saveLeaveRecords();
+      }
+    }
+
+    async function loadScheduleRowForCycle(cycleId, guardNo) {
+      const cycle = payrollCycles.value.find(c => c.id === cycleId);
+      if (!cycle) return null;
+      if (cycleId === currentCycle.value.id) {
+        const rows = scheduleData.value;
+        return { cycle, rows, row: rows.find(r => Number(r.no) === Number(guardNo)), current: true };
+      }
+      if (CLOUD_ENABLED) {
+        const ref = fbDb.collection('schedules').doc(cycleId).collection('rows').doc(String(guardNo));
+        const snap = await ref.get();
+        const row = snap.exists ? snap.data() : (buildCycleRows(cycle).find(r => Number(r.no) === Number(guardNo)) || null);
+        return { cycle, rows: null, row, ref, current: false };
+      }
+      const key = `sws_schedule_v3_${cycleId}`;
+      const saved = safeParse(key, null);
+      const rows = Array.isArray(saved) && saved.length ? saved : buildCycleRows(cycle);
+      return { cycle, rows, row: rows.find(r => Number(r.no) === Number(guardNo)), key, current: false };
+    }
+
+    function persistScheduleRowForCycle(cycleId, row, rows, key, ref) {
+      if (cycleId === currentCycle.value.id) {
+        saveSchedule(row);
+      } else if (CLOUD_ENABLED) {
+        cloudWrite(ref.set(plain(row)));
+      } else {
+        const list = rows || safeParse(key || `sws_schedule_v3_${cycleId}`, []);
+        const i = list.findIndex(r => Number(r.no) === Number(row.no));
+        if (i >= 0) list[i] = row;
+        localStorage.setItem(key || `sws_schedule_v3_${cycleId}`, JSON.stringify(list));
+      }
+    }
+
     function persistLeaveRemove(record) {
       if (CLOUD_ENABLED) {
         cloudWrite(fbDb.collection('leaveRecords').doc(String(record.id)).delete());
@@ -1057,6 +1098,9 @@ createApp({
     }
 
     function openLeaveModal(guardNo = null) {
+      editingLeaveId.value = null;
+      leaveForm.value.reason = 'ลากิจ / ลาป่วย';
+      leaveForm.value.date = fmtDate(new Date());
       if (guardNo) {
         const staff = permanentStaff.value.find(s => s.no === guardNo);
         if (staff) {
@@ -1070,6 +1114,15 @@ createApp({
         leaveForm.value.guardCode = first.code;
         leaveForm.value.guardName = first.name;
       }
+      showLeaveModal.value = true;
+    }
+
+    function openEditLeaveModal(record) {
+      editingLeaveId.value = record.id;
+      leaveForm.value = {
+        guardNo: record.guardNo, guardCode: record.guardCode || '', guardName: record.guardName || '',
+        date: record.date, reason: record.reason || ''
+      };
       showLeaveModal.value = true;
     }
 
@@ -1102,6 +1155,11 @@ createApp({
     // ผูกกับรอบเงินเดือนตาม "วันที่ลา" โดยอัตโนมัติ ไม่ว่าหน้าจอกำลังดูรอบไหนอยู่
     async function submitLeave() {
       const f = leaveForm.value;
+      const editRecord = editingLeaveId.value ? leaveRecords.value.find(r => r.id === editingLeaveId.value) : null;
+      if (editingLeaveId.value && !editRecord) {
+        alert('⚠️ ไม่พบรายการลาที่ต้องการแก้ไข กรุณาปิดหน้าต่างแล้วเปิดใหม่');
+        return;
+      }
       if (!f.guardName) {
         alert('⚠️ กรุณาระบุชื่อพนักงานที่ลา');
         return;
@@ -1152,14 +1210,52 @@ createApp({
         alert(`⚠️ วันที่ ${f.date} เป็นวันหยุด (H) ของ ${f.guardName} อยู่แล้ว`);
         return;
       }
-      if (prevShift === 'L') {
+      const sameLeaveDate = !!editRecord && f.date === editRecord.date;
+      if (prevShift === 'L' && !sameLeaveDate) {
         alert(`⚠️ วันที่ ${f.date} มีบันทึกลาของ ${f.guardName} อยู่แล้ว`);
+        return;
+      }
+
+      const staff = permanentStaff.value.find(s => s.no === f.guardNo);
+      if (editRecord) {
+        let oldCycleId = cycleIdForRecordDate(editRecord.date) || editRecord.cycleId;
+        let oldCtx = null;
+        if (!sameLeaveDate) {
+          oldCtx = oldCycleId === cycleId ? { cycle, rows: allRows, row, key: isCurrent ? null : (CLOUD_ENABLED ? null : `sws_schedule_v3_${cycleId}`), ref: cloudRef }
+            : await loadScheduleRowForCycle(oldCycleId, editRecord.guardNo);
+          const oldDayIdx = oldCtx ? getCycleDays(oldCtx.cycle).findIndex(d => d.dateString === editRecord.date) : -1;
+          if (!oldCtx || !oldCtx.row || oldDayIdx < 0 || oldCtx.row.shifts[oldDayIdx] !== 'L') {
+            alert('⚠️ ไม่สามารถย้ายรายการลาได้ เพราะสถานะตารางเวรเดิมเปลี่ยนไปแล้ว กรุณาตรวจสอบตารางก่อน');
+            return;
+          }
+          oldCtx.row.shifts[oldDayIdx] = editRecord.originalShift || editRecord.shift;
+          row.shifts[dayIdx] = 'L';
+          editRecord.date = f.date;
+          editRecord.shift = prevShift === 'N' ? 'N' : 'D';
+          editRecord.originalShift = prevShift;
+          editRecord.cycleId = cycleId;
+          if (oldCycleId !== cycleId) {
+            refreshReplacementLabel(oldCtx.row, oldCycleId);
+            persistScheduleRowForCycle(oldCycleId, oldCtx.row, oldCtx.rows, oldCtx.key, oldCtx.ref);
+          }
+          refreshReplacementLabel(row, cycleId);
+          persistScheduleRowForCycle(cycleId, row, allRows, isCurrent ? null : (CLOUD_ENABLED ? null : `sws_schedule_v3_${cycleId}`), cloudRef);
+        }
+        editRecord.guardNo = f.guardNo;
+        editRecord.guardCode = f.guardCode;
+        editRecord.guardName = f.guardName;
+        editRecord.position = staff ? staff.position : row.position;
+        editRecord.reason = f.reason;
+        editRecord.updatedAt = new Date().toISOString();
+        persistLeaveUpdate(editRecord);
+        showLeaveModal.value = false;
+        editingLeaveId.value = null;
+        alert(`✅ แก้ไขรายการลาเรียบร้อยแล้ว\nผู้ลา: ${f.guardName}\nวันที่ ${editRecord.date} กะ${editRecord.shift === 'N' ? 'ดึก' : 'เช้า'}`);
         return;
       }
 
       row.shifts[dayIdx] = 'L'; // Set to Leave
       const shift = prevShift === 'N' ? 'N' : 'D';
-      const staff = permanentStaff.value.find(s => s.no === f.guardNo);
 
       const newRecord = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, // ไม่ซ้ำแม้บันทึกพร้อมกันในมิลลิวินาทีเดียว
@@ -1325,6 +1421,7 @@ createApp({
     const nowTick = ref(Date.now());
     const spareArrivals = ref([]);
     const showSpareModal = ref(false);
+    const editingSpareArrivalId = ref(null);
     const spareForm = ref({ date: fmtDate(new Date()), shift: 'D', type: SPARE_TYPE, positionNo: '', code: '', name: '', note: '' });
     const activeStaff = computed(() => permanentStaff.value.filter(s => !s.isVacant));
 
@@ -1349,6 +1446,14 @@ createApp({
       }
     }
 
+    function persistSpareUpdate(rec) {
+      if (CLOUD_ENABLED) {
+        cloudWrite(fbDb.collection('spareArrivals').doc(String(rec.id)).set(plain(rec)));
+      } else {
+        saveSpareArrivals();
+      }
+    }
+
     function persistSpareRemove(rec) {
       if (CLOUD_ENABLED) {
         cloudWrite(fbDb.collection('spareArrivals').doc(String(rec.id)).delete());
@@ -1364,12 +1469,24 @@ createApp({
 
     // เปิดหน้าต่างบันทึกสแปร์ (กำหนดวันที่/กะ/จุดที่เข้าแทน ล่วงหน้าได้ เช่น กดจากรายการจุดขาด)
     function openSpareModal(date, shift, positionNo) {
+      editingSpareArrivalId.value = null;
       spareForm.value = { date: date || fmtDate(new Date()), shift: shift || 'D', type: SPARE_TYPE, positionNo: positionNo || '', code: '', name: '', note: '' };
+      showSpareModal.value = true;
+    }
+
+    function openEditSpareModal(record) {
+      editingSpareArrivalId.value = record.id;
+      spareForm.value = { date: record.date, shift: record.shift, type: record.type || SPARE_TYPE, positionNo: record.positionNo || '', code: record.code || '', name: record.name || '', note: record.note || '' };
       showSpareModal.value = true;
     }
 
     function submitSpare() {
       const f = spareForm.value;
+      const editRecord = editingSpareArrivalId.value ? spareArrivals.value.find(a => a.id === editingSpareArrivalId.value) : null;
+      if (editingSpareArrivalId.value && !editRecord) {
+        alert('⚠️ ไม่พบรายการสแปร์ที่ต้องการแก้ไข กรุณาปิดหน้าต่างแล้วเปิดใหม่');
+        return;
+      }
       const name = (f.name || '').trim();
       if (!name) {
         alert('⚠️ กรุณาระบุชื่อ-สกุล ของสแปร์ที่มาปฏิบัติงาน');
@@ -1400,7 +1517,7 @@ createApp({
       // a spare to a position that has since been filled or is outside the contract.
       const idx = ctx ? utcDayNum(d.getFullYear(), d.getMonth(), d.getDate()) - ctx.startDayNum : -1;
       const board = ctx && idx >= 0
-        ? buildDayShiftBoard(d, f.date, f.shift, rows, idx)
+        ? buildDayShiftBoard(d, f.date, f.shift, rows, idx, editRecord ? editRecord.id : null)
         : null;
       if (!board || !board.openSlots.some(slot => Number(slot.no) === posNo)) {
         const assigned = spareArrivals.value.find(a => a.date === f.date && a.shift === f.shift && Number(a.positionNo) === posNo);
@@ -1409,12 +1526,12 @@ createApp({
         alert(`⚠️ บันทึกไม่ได้: จุด No.${posNo} ไม่ใช่ตำแหน่งว่างตามจำนวนที่ Fix ไว้ หรือมีผู้ปฏิบัติงานแล้ว (${occupant})`);
         return;
       }
-      const dup = spareArrivals.value.some(a => a.date === f.date && a.shift === f.shift && String(a.name).trim().toLowerCase() === name.toLowerCase());
+      const dup = spareArrivals.value.some(a => a.id !== (editRecord && editRecord.id) && a.date === f.date && a.shift === f.shift && String(a.name).trim().toLowerCase() === name.toLowerCase());
       if (dup) {
         alert('⚠️ มีชื่อนี้บันทึกไว้ในกะนี้แล้ว');
         return;
       }
-      const taken = spareArrivals.value.find(a => a.date === f.date && a.shift === f.shift && Number(a.positionNo) === posNo);
+      const taken = spareArrivals.value.find(a => a.id !== (editRecord && editRecord.id) && a.date === f.date && a.shift === f.shift && Number(a.positionNo) === posNo);
       if (taken) {
         alert(`⚠️ ห้ามวางทับ! จุด No.${posNo} ${posRow.position} มีสแปร์ "${taken.name}" เข้าแทนอยู่แล้ว`);
         return;
@@ -1422,6 +1539,20 @@ createApp({
       const takenBySwap = positionSwaps.value.find(s => s.date === f.date && s.shift === f.shift && Number(s.toPositionNo) === posNo);
       if (takenBySwap) {
         alert(`⚠️ ห้ามวางทับ! จุด No.${posNo} ${posRow.position} มี รปภ.ประจำ "${takenBySwap.fromGuardName}" สลับจุดมาลงอยู่แล้ว`);
+        return;
+      }
+      if (editRecord) {
+        Object.assign(editRecord, {
+          date: f.date, shift: f.shift, type: SPARE_TYPE, positionNo: posNo,
+          positionText: spotText(posRow), positionName: posRow.position,
+          positionPerson: posRow.isReliefPool ? 'โควตาสแปร์' : (posRow.isSpare ? 'ตำแหน่งว่าง' : posRow.name),
+          code: (f.code || '').trim(), name, note: (f.note || '').trim(), updatedAt: new Date().toISOString()
+        });
+        sortSpareArrivals();
+        persistSpareUpdate(editRecord);
+        showSpareModal.value = false;
+        editingSpareArrivalId.value = null;
+        alert(`✅ แก้ไขรายการสแปร์เรียบร้อยแล้ว\n${name} · ${f.date} กะ${f.shift === 'N' ? 'ดึก' : 'เช้า'}\nแทนจุด: ${editRecord.positionText}`);
         return;
       }
       const rec = {
@@ -1486,7 +1617,7 @@ createApp({
 
     // none = ไม่ต้องขอ, ok = ทุกจุดมีสแปร์แล้ว, pending = กะยังไม่จบ/ยังรอ, short = กะจบแล้วแต่ยังมีจุดไม่มีสแปร์ (จุดขาด)
     function spareStatus(requested, missing, dateString, type) {
-      if (requested === 0) return 'none';
+      if (requested === 0) return missing === 0 ? 'ok' : (nowTick.value >= shiftEndMs(dateString, type) ? 'short' : 'pending');
       if (missing === 0) return 'ok';
       return nowTick.value >= shiftEndMs(dateString, type) ? 'short' : 'pending';
     }
@@ -1606,9 +1737,9 @@ createApp({
 
     // สร้างบอร์ดตำแหน่งคงที่ของ 1 วัน/กะ: จับคู่คนประจำ, สลับจุด, และสแปร์ ลงในช่องที่ Fix ไว้
     // คืน: { slots, openSlots, occupiedNos, excessWorkers }
-    function buildDayShiftBoard(date, dateString, shiftType, rows, dayIdx) {
+    function buildDayShiftBoard(date, dateString, shiftType, rows, dayIdx, excludeSpareId = null) {
       const resolved = resolveDayShiftSwaps(dateString, shiftType);
-      const arrs = arrivalsIndex.value[`${dateString}|${shiftType}`] || [];
+      const arrs = (arrivalsIndex.value[`${dateString}|${shiftType}`] || []).filter(a => String(a.id) !== String(excludeSpareId));
       const spareByPosNo = new Map();
       arrs.forEach(a => {
         if (a.positionNo !== undefined && a.positionNo !== null && a.positionNo !== '') {
@@ -1739,7 +1870,7 @@ createApp({
       let occupied = new Set();
       if (ctx) {
         const idx = utcDayNum(d.getFullYear(), d.getMonth(), d.getDate()) - ctx.startDayNum;
-        const board = buildDayShiftBoard(d, f.date, f.shift === 'N' ? 'N' : 'D', rows, idx);
+        const board = buildDayShiftBoard(d, f.date, f.shift === 'N' ? 'N' : 'D', rows, idx, editingSpareArrivalId.value);
         needed = board.openSlots.map(sp => ({ no: sp.no, text: sp.label }));
         occupied = board.occupiedNos;
       }
@@ -3152,7 +3283,9 @@ createApp({
       spareArrivals,
       showSpareModal,
       spareForm,
+      editingSpareArrivalId,
       openSpareModal,
+      openEditSpareModal,
       submitSpare,
       cancelSpare,
       spareDayStats,
@@ -3211,7 +3344,9 @@ createApp({
       leaveRecords,
       showLeaveModal,
       leaveForm,
+      editingLeaveId,
       openLeaveModal,
+      openEditLeaveModal,
       onLeaveGuardChange,
       submitLeave,
       cancelLeave,

@@ -849,10 +849,11 @@
                   <th class="p-1.5 border border-slate-300">ตำแหน่ง</th>
                   <th class="p-1.5 border border-slate-300">เหตุผล</th>
                   <th class="p-1.5 border border-slate-300">ผู้บันทึก</th>
+                  <th v-if="isAdmin || isSupervisor" class="p-1.5 border border-slate-300 no-print">แก้ไข</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-if="schedLeaveInRange.length === 0"><td colspan="8" class="p-2 text-center text-slate-400 border border-slate-300">ไม่มีรายการแจ้งลาในช่วงนี้</td></tr>
+                <tr v-if="schedLeaveInRange.length === 0"><td :colspan="isAdmin || isSupervisor ? 9 : 8" class="p-2 text-center text-slate-400 border border-slate-300">ไม่มีรายการแจ้งลาในช่วงนี้</td></tr>
                 <tr v-for="(r, i) in schedLeaveInRange" :key="r.id">
                   <td class="p-1 border border-slate-300 text-center">{{ i + 1 }}</td>
                   <td class="p-1 border border-slate-300 font-mono">{{ r.date }}</td>
@@ -862,6 +863,7 @@
                   <td class="p-1 border border-slate-300">{{ r.position }}</td>
                   <td class="p-1 border border-slate-300">{{ r.reason || '-' }}</td>
                   <td class="p-1 border border-slate-300 text-slate-600">{{ r.loggedBy }}</td>
+                  <td v-if="isAdmin || isSupervisor" class="p-1 border border-slate-300 text-center no-print"><button @click="openEditLeaveModal(r)" class="text-amber-700 hover:text-amber-900 font-semibold underline">แก้ไข</button></td>
                 </tr>
               </tbody>
             </table>
@@ -880,10 +882,11 @@
                   <th class="p-1.5 border border-slate-300">ชื่อ - สกุล สแปร์</th>
                   <th class="p-1.5 border border-slate-300">หมายเหตุ</th>
                   <th class="p-1.5 border border-slate-300">ผู้บันทึก</th>
+                  <th v-if="isAdmin || isSupervisor" class="p-1.5 border border-slate-300 no-print">แก้ไข</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-if="schedSpareInRange.length === 0"><td colspan="8" class="p-2 text-center text-slate-400 border border-slate-300">ไม่มีรายการสแปร์ที่มาปฏิบัติงานในช่วงนี้</td></tr>
+                <tr v-if="schedSpareInRange.length === 0"><td :colspan="isAdmin || isSupervisor ? 9 : 8" class="p-2 text-center text-slate-400 border border-slate-300">ไม่มีรายการสแปร์ที่มาปฏิบัติงานในช่วงนี้</td></tr>
                 <tr v-for="(r, i) in schedSpareInRange" :key="r.id">
                   <td class="p-1 border border-slate-300 text-center">{{ i + 1 }}</td>
                   <td class="p-1 border border-slate-300 font-mono">{{ r.date }}</td>
@@ -893,6 +896,7 @@
                   <td class="p-1 border border-slate-300 font-bold">{{ r.name }}</td>
                   <td class="p-1 border border-slate-300">{{ r.note || '-' }}</td>
                   <td class="p-1 border border-slate-300 text-slate-600">{{ r.loggedBy }}</td>
+                  <td v-if="isAdmin || isSupervisor" class="p-1 border border-slate-300 text-center no-print"><button @click="openEditSpareModal(r)" class="text-purple-700 hover:text-purple-900 font-semibold underline">แก้ไข</button></td>
                 </tr>
               </tbody>
             </table>
@@ -1859,7 +1863,7 @@
     <!-- Modal 4: แจ้งคนลา (ขอสแปร์) -->
     <div v-if="showLeaveModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
       <div class="bg-white rounded-2xl p-6 max-w-md w-full shadow-2xl border border-slate-200">
-        <h3 class="font-bold text-slate-900 text-base mb-1">แจ้งคนลา (ขอสแปร์)</h3>
+        <h3 class="font-bold text-slate-900 text-base mb-1">{{ editingLeaveId ? 'แก้ไขรายการลา' : 'แจ้งคนลา (ขอสแปร์)' }}</h3>
         <p class="text-xs text-slate-500 mb-3">บันทึกคนประจำที่แจ้งลา ระบบจะนับเป็นยอดที่ต้องขอสแปร์ (ไม่ต้องระบุตัวสแปร์ บ.ต้นสังกัดเป็นผู้จัด)</p>
 
         <div class="space-y-3 text-xs mb-4">
@@ -1867,7 +1871,7 @@
             <div class="grid grid-cols-2 gap-2">
               <div>
                 <label class="text-[10px] text-slate-500 block">เลือกลำดับ / ตำแหน่ง:</label>
-                <select v-model="leaveForm.guardNo" @change="onLeaveGuardChange" class="w-full bg-white border rounded p-1 font-semibold">
+                <select v-model="leaveForm.guardNo" @change="onLeaveGuardChange" :disabled="!!editingLeaveId" class="w-full bg-white border rounded p-1 font-semibold">
                   <option v-for="g in activeStaff" :key="g.no" :value="g.no">
                     No.{{ g.no }} {{ g.name }} ({{ g.position }})
                   </option>
@@ -1900,7 +1904,7 @@
             ยกเลิก
           </button>
           <button @click="submitLeave" class="w-1/2 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition">
-            บันทึกคนลา
+            {{ editingLeaveId ? 'บันทึกการแก้ไข' : 'บันทึกคนลา' }}
           </button>
         </div>
       </div>
@@ -1909,7 +1913,7 @@
     <!-- Modal 5: บันทึกสแปร์ที่มาปฏิบัติงาน -->
     <div v-if="showSpareModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
       <div class="bg-white rounded-2xl p-6 max-w-md w-full shadow-2xl border border-slate-200">
-        <h3 class="font-bold text-slate-900 text-base mb-1">บันทึกสแปร์ที่มาปฏิบัติงาน</h3>
+        <h3 class="font-bold text-slate-900 text-base mb-1">{{ editingSpareArrivalId ? 'แก้ไขรายการสแปร์ที่มาปฏิบัติงาน' : 'บันทึกสแปร์ที่มาปฏิบัติงาน' }}</h3>
         <p class="text-xs text-slate-500 mb-3">ระบุกะและชื่อสแปร์ที่มาจริง (แทนเฉพาะกะนั้นของวันนั้น ไม่ต้องระบุว่าแทนใคร) · ถ้าเป็นคนประจำคนใหม่ ให้ไปบรรจุที่แท็บ "จัดการ รปภ.ประจำ" ชื่อจะขึ้นในตารางทุกวัน</p>
 
         <!-- สแปร์ประจำ: เลือกจากรายการที่บันทึกไว้ -->
@@ -2009,7 +2013,7 @@
             ยกเลิก
           </button>
           <button @click="submitSpare" :disabled="!spareSpotOptions.needed.length" :class="!spareSpotOptions.needed.length ? 'opacity-50 cursor-not-allowed' : ''" class="w-1/2 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold transition">
-            บันทึกสแปร์
+            {{ editingSpareArrivalId ? 'บันทึกการแก้ไข' : 'บันทึกสแปร์' }}
           </button>
         </div>
       </div>
