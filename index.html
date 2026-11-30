@@ -245,7 +245,7 @@
         <!-- Cycle Selector -->
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1 max-w-full min-w-0 bg-slate-50 border border-slate-300 px-2.5 py-1 rounded-lg text-xs">
           <span class="text-slate-500 font-medium">รอบ:</span>
-          <select v-model="selectedCycleIndex" class="bg-transparent font-semibold text-slate-800 focus:outline-none cursor-pointer min-w-0 max-w-full">
+          <select v-model="selectedCycleIndex" :disabled="scheduleEditMode" :title="scheduleEditMode ? 'กรุณาบันทึกหรือยกเลิกการแก้ไขก่อนเปลี่ยนรอบ' : ''" class="bg-transparent font-semibold text-slate-800 focus:outline-none cursor-pointer min-w-0 max-w-full disabled:opacity-50 disabled:cursor-not-allowed">
             <option v-for="(cycle, idx) in payrollCycles" :key="idx" :value="idx">
               {{ cycle.name }} (23 {{ cycle.startMonth }} - 22 {{ cycle.endMonth }})
             </option>
@@ -291,19 +291,35 @@
 
           <!-- Admin & Sup Actions -->
           <div v-if="isAdmin || isSupervisor" class="flex flex-wrap items-center gap-2">
-            <button @click="openLeaveModal()" class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-3 py-1.5 rounded-lg text-xs shadow-sm flex items-center gap-1 transition">
-              📝 แจ้งคนลา (ขอสแปร์)
+            <button v-if="isAdmin && !scheduleEditMode" @click="beginScheduleEdit" class="bg-slate-800 hover:bg-slate-700 text-white font-bold px-3 py-1.5 rounded-lg text-xs shadow-sm flex items-center gap-1 transition">
+              ✏️ เปิดโหมดแก้ไขเวร
             </button>
-            <button @click="openSpareModal()" class="bg-purple-600 hover:bg-purple-500 text-white font-bold px-3 py-1.5 rounded-lg text-xs shadow-sm flex items-center gap-1 transition">
-              🧑‍🔧 บันทึกสแปร์ที่มา
+            <button v-if="scheduleEditMode" @click="saveScheduleEdits" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-1.5 rounded-lg text-xs shadow-sm flex items-center gap-1 transition">
+              💾 บันทึกการแก้ไข<span v-if="scheduleEditDirty" class="ml-0.5">•</span>
             </button>
-            <button @click="openSwapModal()" class="bg-sky-600 hover:bg-sky-500 text-white font-bold px-3 py-1.5 rounded-lg text-xs shadow-sm flex items-center gap-1 transition">
-              🔄 สลับจุด
+            <button v-if="scheduleEditMode" @click="cancelScheduleEdits" class="bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition">
+              ยกเลิกการแก้ไข
             </button>
-            <button v-if="isAdmin" @click="resetScheduleToMaster" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1.5 rounded-lg text-xs transition">
-              🔄 รีเซ็ต Master
-            </button>
+            <template v-if="!scheduleEditMode">
+              <button @click="openLeaveModal()" class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-3 py-1.5 rounded-lg text-xs shadow-sm flex items-center gap-1 transition">
+                📝 แจ้งคนลา (ขอสแปร์)
+              </button>
+              <button @click="openSpareModal()" class="bg-purple-600 hover:bg-purple-500 text-white font-bold px-3 py-1.5 rounded-lg text-xs shadow-sm flex items-center gap-1 transition">
+                🧑‍🔧 บันทึกสแปร์ที่มา
+              </button>
+              <button @click="openSwapModal()" class="bg-sky-600 hover:bg-sky-500 text-white font-bold px-3 py-1.5 rounded-lg text-xs shadow-sm flex items-center gap-1 transition">
+                🔄 สลับจุด
+              </button>
+              <button v-if="isAdmin" @click="resetScheduleToMaster" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1.5 rounded-lg text-xs transition">
+                🔄 รีเซ็ต Master
+              </button>
+            </template>
           </div>
+        </div>
+
+        <div v-if="scheduleEditMode" class="bg-amber-50 border border-amber-300 text-amber-950 rounded-xl px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+          <span><b>✏️ อยู่ในโหมดแก้ไขตารางเวร</b> · คลิกช่องเพื่อเปลี่ยนกะ การเปลี่ยนแปลงยังไม่บันทึกจนกด “บันทึกการแก้ไข” หากเปลี่ยนหน้า ระบบจะถามก่อนบันทึก</span>
+          <span v-if="scheduleEditDirty" class="font-bold text-amber-800">มีรายการที่ยังไม่บันทึก</span>
         </div>
 
         <!-- Interactive Schedule Table with Freeze Header & Left Columns -->
@@ -391,16 +407,16 @@
 
                   <!-- Day Shift Cells -->
                   <td v-for="(shift, sIdx) in guard.shifts" :key="sIdx" 
-                      @click.stop="isAdmin || isSupervisor ? editShift(guard, sIdx) : toggleSelectDate(currentCycleDays[sIdx].dateString)"
+                      @click.stop="isAdmin && scheduleEditMode ? editShift(guard, sIdx) : toggleSelectDate(currentCycleDays[sIdx].dateString)"
                       class="py-0.5 px-0.5 text-center font-bold border-l border-slate-100 transition text-[11px] relative"
                       :class="[
                         getShiftStyle(shift, selectedDateStr === currentCycleDays[sIdx].dateString),
                         selectedDateStr === currentCycleDays[sIdx].dateString ? 'ring-2 ring-amber-400 z-10' : '',
                         selectedGuardId === guard.id && selectedDateStr === currentCycleDays[sIdx].dateString ? '!bg-amber-400 !text-slate-950 !ring-2 !ring-amber-600 scale-105 z-20' : '',
                         getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString) ? 'ring-1 ring-inset ring-sky-500' : '',
-                        (isAdmin || isSupervisor) ? 'cursor-pointer hover:ring-2 hover:ring-amber-400' : 'cursor-pointer'
+                        (isAdmin && scheduleEditMode) ? 'cursor-pointer hover:ring-2 hover:ring-amber-400' : 'cursor-pointer'
                       ]"
-                      :title="(getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString) ? '🔄 สลับจุดไปแทน: ' + getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString).toPositionName + ' · ' : '') + ((isAdmin || isSupervisor) ? 'คลิกเพื่อสลับกะ (D -> N -> H -> PH -> L)' : 'คลิกเพื่อเน้นทั้งคอลัมน์ของวันนี้')">
+                      :title="(getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString) ? '🔄 สลับจุดไปแทน: ' + getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString).toPositionName + ' · ' : '') + ((isAdmin && scheduleEditMode) ? 'โหมดแก้ไข: คลิกเพื่อเปลี่ยนกะ (D → N → H → PH → L)' : 'คลิกเพื่อเน้นทั้งคอลัมน์ของวันนี้')">
                     {{ shift }}
                     <span v-if="getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString)" class="absolute top-0 right-0 w-1.5 h-1.5 rounded-full bg-sky-600"></span>
                   </td>

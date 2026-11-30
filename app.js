@@ -98,6 +98,7 @@ createApp({
     }
 
     function lockApp() {
+      if (!finishScheduleEditBeforeNavigation()) return;
       localStorage.removeItem('sws_pin_ok');
       pinUnlocked.value = false;
       pinInput.value = '';
@@ -409,6 +410,7 @@ createApp({
     }
 
     function logout() {
+      if (!finishScheduleEditBeforeNavigation()) return;
       if (CLOUD_ENABLED) {
         fbAuth.signOut().catch(e => console.warn('signOut ไม่สำเร็จ', e));
       }
@@ -921,6 +923,9 @@ createApp({
     }
 
     const scheduleData = ref([]);
+    const scheduleEditMode = ref(false);
+    const scheduleEditOriginal = ref(null);
+    const scheduleEditDirty = ref(false);
 
     // สร้างแถวตารางเวรของรอบหนึ่งจากแพทเทิร์น Master (ไม่บันทึกลง localStorage)
     function buildCycleRows(cycle) {
@@ -2851,14 +2856,71 @@ createApp({
       return Math.max(0, contract - actual);
     }
 
-    // Shift Editing by Admin / Sup
+    // ตารางเวรเริ่มต้นเป็นโหมดดูอย่างเดียว; Admin ต้องเปิดโหมดแก้ไขโดยตั้งใจก่อน
+    function beginScheduleEdit() {
+      if (!isAdmin.value || scheduleEditMode.value) return;
+      scheduleEditOriginal.value = JSON.parse(JSON.stringify(scheduleData.value));
+      scheduleEditDirty.value = false;
+      scheduleEditMode.value = true;
+    }
+
+    function scheduleEditHasChanges() {
+      if (!scheduleEditOriginal.value) return false;
+      const current = JSON.stringify(scheduleData.value.map(r => [r.no, r.shifts]));
+      const original = JSON.stringify(scheduleEditOriginal.value.map(r => [r.no, r.shifts]));
+      return current !== original;
+    }
+
+    function resetScheduleEditState() {
+      scheduleEditMode.value = false;
+      scheduleEditDirty.value = false;
+      scheduleEditOriginal.value = null;
+    }
+
+    function commitScheduleEditChanges() {
+      const originalByNo = new Map((scheduleEditOriginal.value || []).map(r => [Number(r.no), r]));
+      const changedRows = scheduleData.value.filter(r => {
+        const original = originalByNo.get(Number(r.no));
+        return original && JSON.stringify(r.shifts) !== JSON.stringify(original.shifts);
+      });
+      if (changedRows.length) {
+        if (CLOUD_ENABLED) changedRows.forEach(r => saveSchedule(r));
+        else saveSchedule();
+      }
+      resetScheduleEditState();
+      return changedRows.length;
+    }
+
+    function saveScheduleEdits() {
+      if (!isAdmin.value || !scheduleEditMode.value) return;
+      if (scheduleEditHasChanges() && !confirm('ยืนยันบันทึกการเปลี่ยนแปลงตารางเวรหรือไม่?')) return;
+      const count = commitScheduleEditChanges();
+      alert(count ? '✅ บันทึกการแก้ไขตารางเวรแล้ว' : 'ไม่มีการเปลี่ยนแปลงตารางเวร');
+    }
+
+    function cancelScheduleEdits() {
+      if (!scheduleEditMode.value) return;
+      if (scheduleEditHasChanges() && !confirm('ยกเลิกการแก้ไขและทิ้งการเปลี่ยนแปลงที่ยังไม่บันทึกหรือไม่?')) return;
+      if (scheduleEditOriginal.value) scheduleData.value = scheduleEditOriginal.value;
+      resetScheduleEditState();
+    }
+
+    function finishScheduleEditBeforeNavigation() {
+      if (!scheduleEditMode.value) return true;
+      if (!scheduleEditHasChanges()) { resetScheduleEditState(); return true; }
+      if (!confirm('มีการแก้ไขตารางเวรที่ยังไม่บันทึก กดตกลงเพื่อบันทึกก่อนออกจากหน้านี้ หรือกดยกเลิกเพื่ออยู่หน้านี้')) return false;
+      commitScheduleEditChanges();
+      return true;
+    }
+
     function editShift(guard, sIdx) {
-      if (!isAdmin.value && !isSupervisor.value) return;
+      if (!isAdmin.value || !scheduleEditMode.value) return;
       const current = guard.shifts[sIdx];
       const choices = ['D', 'N', 'H', 'PH', 'L'];
-      const nextIdx = (choices.indexOf(current) + 1) % choices.length;
+      const currentIdx = choices.indexOf(current);
+      const nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % choices.length;
       guard.shifts[sIdx] = choices[nextIdx];
-      saveSchedule(guard);
+      scheduleEditDirty.value = scheduleEditHasChanges();
     }
 
     function countShifts(guard, shiftChar) {
@@ -2946,6 +3008,7 @@ createApp({
     });
 
     function selectTab(tab) {
+      if (tab !== currentTab.value && !finishScheduleEditBeforeNavigation()) return;
       if (tab === 'billing' && !isAdmin.value) {
         alert('🔒 หัวข้อ "สรุปชั่วโมงการปฏิบัติงาน" สงวนสิทธิ์เฉพาะ Admin (Site Manager) เท่านั้น ตามข้อกำหนดข้อ 7');
         return;
@@ -3193,6 +3256,9 @@ createApp({
     }
 
     onMounted(() => {
+      window.addEventListener('beforeunload', event => {
+        if (scheduleEditMode.value && scheduleEditHasChanges()) { event.preventDefault(); event.returnValue = ''; }
+      });
       initUsers();
       initHolidays();
       initPermanentStaff();
@@ -3244,6 +3310,11 @@ createApp({
       currentUser,
       isAdmin,
       isSupervisor,
+      scheduleEditMode,
+      scheduleEditDirty,
+      beginScheduleEdit,
+      saveScheduleEdits,
+      cancelScheduleEdits,
       isGuardViewer,
       showLoginModal,
       showRegisterModal,
