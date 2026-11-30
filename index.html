@@ -653,7 +653,8 @@
                     <span v-if="rec.replacementName" class="block text-[10px] text-slate-400">(ข้อมูลเดิม) คนแทน: {{ rec.replacementName }}</span>
                   </td>
                   <td class="p-2.5 text-slate-500 text-[11px]">{{ rec.loggedBy }}</td>
-                  <td v-if="isAdmin || isSupervisor" class="p-2.5 text-center">
+                  <td v-if="isAdmin || isSupervisor" class="p-2.5 text-center whitespace-nowrap space-x-2">
+                    <button @click="openEditLeaveModal(rec)" class="text-amber-600 hover:text-amber-800 font-medium underline">แก้ไข</button>
                     <button @click="cancelLeave(rec)" class="text-red-600 hover:text-red-800 font-medium underline">ยกเลิก</button>
                   </td>
                 </tr>
@@ -727,7 +728,7 @@
                     <td class="p-2.5 text-slate-500">{{ rec.note || '-' }}</td>
                     <td class="p-2.5 text-slate-500 text-[11px]">{{ rec.loggedBy }}</td>
                     <td v-if="isAdmin || isSupervisor" class="p-2.5 text-center whitespace-nowrap space-x-1">
-                      <button v-if="isAdmin" @click="startEditSpare(rec)" class="text-amber-600 hover:text-amber-800 font-semibold underline mr-1">✏️ แก้ไข</button>
+                      <button @click="openEditSpareModal(rec)" class="text-amber-600 hover:text-amber-800 font-semibold underline mr-1">✏️ แก้ไข</button>
                       <button @click="cancelSpare(rec)" class="text-red-600 hover:text-red-800 font-medium underline">ลบ</button>
                     </td>
                   </template>
@@ -827,7 +828,7 @@
                     <tr :class="blk.bg">
                       <td colspan="4" class="p-0.5 border border-slate-300 text-right pr-2">{{ blk.label }}: สถานะ</td>
                       <td v-for="(st, i) in schedPrint.stats" :key="blk.k + 's' + i" class="p-0.5 border border-slate-300 text-[8px]"
-                          :class="st ? spareStatusClass(st[blk.k]) : ''">{{ st && st[blk.k].status !== 'none' ? (st[blk.k].status === 'ok' ? '✓' : (st[blk.k].status === 'short' ? 'ขาด' : 'รอ') + ' ' + st[blk.k].missing) : '' }}</td>
+                          :class="st ? spareStatusClass(st[blk.k]) : ''">{{ st && st[blk.k].status !== 'none' ? (st[blk.k].status === 'ok' ? '✓' : (st[blk.k].status === 'short' ? 'ขาด ' + st[blk.k].missing : (st[blk.k].missing === 0 ? 'รอกะจบ' : 'รอ ' + st[blk.k].missing))) : '' }}</td>
                       <td colspan="4" class="border border-slate-300"></td>
                     </tr>
                   </template>

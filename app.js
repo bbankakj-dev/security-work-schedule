@@ -1617,9 +1617,9 @@ createApp({
 
     // none = ไม่ต้องขอ, ok = ทุกจุดมีสแปร์แล้ว, pending = กะยังไม่จบ/ยังรอ, short = กะจบแล้วแต่ยังมีจุดไม่มีสแปร์ (จุดขาด)
     function spareStatus(requested, missing, dateString, type) {
-      if (requested === 0) return missing === 0 ? 'ok' : (nowTick.value >= shiftEndMs(dateString, type) ? 'short' : 'pending');
-      if (missing === 0) return 'ok';
-      return nowTick.value >= shiftEndMs(dateString, type) ? 'short' : 'pending';
+      const ended = nowTick.value >= shiftEndMs(dateString, type);
+      if (!ended) return requested === 0 && missing === 0 ? 'none' : 'pending';
+      return missing === 0 ? 'ok' : 'short';
     }
 
     // ข้อความบอกจุด เช่น "No.7 นายอนุสรณ์ ศิริวัฒนกุล (Supervisor)" / "No.21 Guard (ตำแหน่งว่าง)"
@@ -1698,7 +1698,7 @@ createApp({
       if (!o || o.status === 'none') return '-';
       if (o.status === 'ok') return '✓ ครบ';
       if (o.status === 'short') return `⚠️ ขาด ${o.missing}`;
-      return `⏳ รอ ${o.missing}`;
+      return o.missing === 0 ? '⏳ รอกะจบ' : `⏳ รอ ${o.missing}`;
     }
 
     function spareStatusClass(o) {
