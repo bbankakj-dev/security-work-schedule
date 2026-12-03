@@ -410,14 +410,14 @@
                       @click.stop="isAdmin && scheduleEditMode ? editShift(guard, sIdx) : toggleSelectDate(currentCycleDays[sIdx].dateString)"
                       class="py-0.5 px-0.5 text-center font-bold border-l border-slate-100 transition text-[11px] relative"
                       :class="[
-                        getShiftStyle(shift, selectedDateStr === currentCycleDays[sIdx].dateString),
+                        getShiftStyle(getEffectiveShift(guard, sIdx, currentCycleDays[sIdx].dateString), selectedDateStr === currentCycleDays[sIdx].dateString),
                         selectedDateStr === currentCycleDays[sIdx].dateString ? 'ring-2 ring-amber-400 z-10' : '',
                         selectedGuardId === guard.id && selectedDateStr === currentCycleDays[sIdx].dateString ? '!bg-amber-400 !text-slate-950 !ring-2 !ring-amber-600 scale-105 z-20' : '',
                         getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString) ? 'ring-1 ring-inset ring-sky-500' : '',
                         (isAdmin && scheduleEditMode) ? 'cursor-pointer hover:ring-2 hover:ring-amber-400' : 'cursor-pointer'
                       ]"
-                      :title="(getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString) ? '🔄 สลับจุดไปแทน: ' + getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString).toPositionName + ' · ' : '') + ((isAdmin && scheduleEditMode) ? 'โหมดแก้ไข: คลิกเพื่อเปลี่ยนกะ (D → N → H → PH → L)' : 'คลิกเพื่อเน้นทั้งคอลัมน์ของวันนี้')">
-                    {{ shift }}
+                      :title="(getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString) ? '🔄 สลับจุดไปแทน: ' + getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString).toPositionName + ' · ' : '') + (leaveRecords.some(r => Number(r.guardNo) === Number(guard.no) && r.date === currentCycleDays[sIdx].dateString) ? 'มีรายการแจ้งลา · ' : '') + ((isAdmin && scheduleEditMode) ? 'โหมดแก้ไข: คลิกเพื่อเปลี่ยนกะ (D → N → H → PH → L)' : 'คลิกเพื่อเน้นทั้งคอลัมน์ของวันนี้')">
+                    {{ getEffectiveShift(guard, sIdx, currentCycleDays[sIdx].dateString) }}
                     <span v-if="getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString)" class="absolute top-0 right-0 w-1.5 h-1.5 rounded-full bg-sky-600"></span>
                   </td>
 
@@ -668,7 +668,7 @@
                     {{ rec.reason || '-' }}
                     <span v-if="rec.replacementName" class="block text-[10px] text-slate-400">(ข้อมูลเดิม) คนแทน: {{ rec.replacementName }}</span>
                   </td>
-                  <td class="p-2.5 text-slate-500 text-[11px]">{{ rec.loggedBy }}</td>
+                  <td class="p-2.5 text-slate-500 text-[11px]">{{ rec.loggedBy }}<span v-if="rec.timestamp" class="block text-[9px] text-slate-400">บันทึก {{ formatActionTimestamp(rec.timestamp) }}</span><span v-if="rec.updatedAt" class="block text-[9px] text-slate-400">แก้ไข {{ rec.updatedBy || rec.loggedBy }} · {{ formatActionTimestamp(rec.updatedAt) }}</span></td>
                   <td v-if="isAdmin || isSupervisor" class="p-2.5 text-center whitespace-nowrap space-x-2">
                     <button @click="openEditLeaveModal(rec)" class="text-amber-600 hover:text-amber-800 font-medium underline">แก้ไข</button>
                     <button @click="cancelLeave(rec)" class="text-red-600 hover:text-red-800 font-medium underline">ยกเลิก</button>
@@ -729,7 +729,7 @@
                       <input v-model="spareEditForm.name" placeholder="ชื่อ-สกุล" class="w-full border rounded p-0.5 text-xs font-bold">
                     </td>
                     <td class="p-2.5 text-slate-500">{{ rec.note || '-' }}</td>
-                    <td class="p-2.5 text-slate-500 text-[11px]">{{ rec.loggedBy }}</td>
+                    <td class="p-2.5 text-slate-500 text-[11px]">{{ rec.loggedBy }}<span v-if="rec.timestamp" class="block text-[9px] text-slate-400">บันทึก {{ formatActionTimestamp(rec.timestamp) }}</span><span v-if="rec.updatedAt || rec.editedAt" class="block text-[9px] text-slate-400">แก้ไข {{ rec.updatedBy || rec.editedBy || rec.loggedBy }} · {{ formatActionTimestamp(rec.updatedAt || rec.editedAt) }}</span></td>
                     <td v-if="isAdmin || isSupervisor" class="p-1.5 text-center whitespace-nowrap space-x-1">
                       <button @click="saveEditSpare" class="bg-emerald-100 hover:bg-emerald-200 text-emerald-800 font-bold px-2 py-0.5 rounded text-[11px]">บันทึก</button>
                       <button @click="cancelEditSpare" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold px-2 py-0.5 rounded text-[11px]">ยกเลิก</button>
@@ -742,7 +742,7 @@
                       <span v-if="rec.editedAt" class="text-[10px] text-slate-400 font-normal block">(แก้ไขโดย {{ rec.editedBy }})</span>
                     </td>
                     <td class="p-2.5 text-slate-500">{{ rec.note || '-' }}</td>
-                    <td class="p-2.5 text-slate-500 text-[11px]">{{ rec.loggedBy }}</td>
+                    <td class="p-2.5 text-slate-500 text-[11px]">{{ rec.loggedBy }}<span v-if="rec.timestamp" class="block text-[9px] text-slate-400">บันทึก {{ formatActionTimestamp(rec.timestamp) }}</span><span v-if="rec.updatedAt || rec.editedAt" class="block text-[9px] text-slate-400">แก้ไข {{ rec.updatedBy || rec.editedBy || rec.loggedBy }} · {{ formatActionTimestamp(rec.updatedAt || rec.editedAt) }}</span></td>
                     <td v-if="isAdmin || isSupervisor" class="p-2.5 text-center whitespace-nowrap space-x-1">
                       <button @click="openEditSpareModal(rec)" class="text-amber-600 hover:text-amber-800 font-semibold underline mr-1">✏️ แก้ไข</button>
                       <button @click="cancelSpare(rec)" class="text-red-600 hover:text-red-800 font-medium underline">ลบ</button>
@@ -879,7 +879,7 @@
                   <td class="p-1 border border-slate-300 font-semibold">{{ r.guardName }}</td>
                   <td class="p-1 border border-slate-300">{{ r.position }}</td>
                   <td class="p-1 border border-slate-300">{{ r.reason || '-' }}</td>
-                  <td class="p-1 border border-slate-300 text-slate-600">{{ r.loggedBy }}</td>
+                  <td class="p-1 border border-slate-300 text-slate-600">{{ r.loggedBy }}<span v-if="r.timestamp" class="block text-[9px] text-slate-400">บันทึก {{ formatActionTimestamp(r.timestamp) }}</span><span v-if="r.updatedAt" class="block text-[9px] text-slate-400">แก้ไข {{ r.updatedBy || r.loggedBy }} · {{ formatActionTimestamp(r.updatedAt) }}</span></td>
                   <td v-if="isAdmin || isSupervisor" class="p-1 border border-slate-300 text-center no-print"><button @click="openEditLeaveModal(r)" class="text-amber-700 hover:text-amber-900 font-semibold underline">แก้ไข</button></td>
                 </tr>
               </tbody>
@@ -912,7 +912,7 @@
                   <td class="p-1 border border-slate-300 font-mono">{{ r.code || '-' }}</td>
                   <td class="p-1 border border-slate-300 font-bold">{{ r.name }}</td>
                   <td class="p-1 border border-slate-300">{{ r.note || '-' }}</td>
-                  <td class="p-1 border border-slate-300 text-slate-600">{{ r.loggedBy }}</td>
+                  <td class="p-1 border border-slate-300 text-slate-600">{{ r.loggedBy }}<span v-if="r.timestamp" class="block text-[9px] text-slate-400">บันทึก {{ formatActionTimestamp(r.timestamp) }}</span><span v-if="r.updatedAt" class="block text-[9px] text-slate-400">แก้ไข {{ r.updatedBy || r.loggedBy }} · {{ formatActionTimestamp(r.updatedAt) }}</span></td>
                   <td v-if="isAdmin || isSupervisor" class="p-1 border border-slate-300 text-center no-print"><button @click="openEditSpareModal(r)" class="text-purple-700 hover:text-purple-900 font-semibold underline">แก้ไข</button></td>
                 </tr>
               </tbody>
@@ -1322,7 +1322,7 @@
                   <td class="p-1 border-r border-slate-200 font-bold">{{ sp.replacementName }}</td>
                   <td class="p-1 border-r border-slate-200">{{ sp.position }} ({{ sp.guardName }})</td>
                   <td class="p-1 border-r border-slate-200 text-center">12 ชม.</td>
-                  <td class="p-1 text-slate-600">{{ sp.loggedBy }}</td>
+                  <td class="p-1 text-slate-600">{{ sp.loggedBy }}<span v-if="sp.timestamp" class="block text-[9px] text-slate-400">บันทึก {{ formatActionTimestamp(sp.timestamp) }}</span><span v-if="sp.updatedAt" class="block text-[9px] text-slate-400">แก้ไข {{ sp.updatedBy || sp.loggedBy }} · {{ formatActionTimestamp(sp.updatedAt) }}</span></td>
                 </tr>
               </tbody>
             </table>
@@ -1515,7 +1515,7 @@
                     <span class="text-[10px] text-slate-500 font-normal block">({{ sw.toPersonName }})</span>
                   </td>
                   <td class="p-2.5 text-slate-500">{{ sw.note || '-' }}</td>
-                  <td class="p-2.5 text-slate-500 text-[11px]">{{ sw.loggedBy }}</td>
+                  <td class="p-2.5 text-slate-500 text-[11px]">{{ sw.loggedBy }}<span v-if="sw.timestamp" class="block text-[9px] text-slate-400">บันทึก {{ formatActionTimestamp(sw.timestamp) }}</span></td>
                   <td class="p-2.5 text-center">
                     <button @click="cancelSwap(sw)" class="text-red-600 hover:text-red-800 font-medium underline">ยกเลิก</button>
                   </td>

@@ -759,6 +759,15 @@ createApp({
       const [y, m, d] = str.split('-').map(Number);
       return new Date(y, m - 1, d);
     }
+    function formatActionTimestamp(value) {
+      if (!value) return '';
+      const d = new Date(value);
+      if (Number.isNaN(d.getTime())) return '';
+      return new Intl.DateTimeFormat('th-TH', {
+        timeZone: 'Asia/Bangkok', year: '2-digit', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+      }).format(d).replace(',', '');
+    }
 
     // =========================================================================
     // 11. PAYROLL CYCLES & SCHEDULE CONTINUITY ENGINE
@@ -1210,7 +1219,7 @@ createApp({
         return;
       }
 
-      const prevShift = row.shifts[dayIdx];
+      const prevShift = getEffectiveShift(row, dayIdx, f.date);
       if (prevShift === 'H') {
         alert(`⚠️ วันที่ ${f.date} เป็นวันหยุด (H) ของ ${f.guardName} อยู่แล้ว`);
         return;
@@ -1229,7 +1238,7 @@ createApp({
           oldCtx = oldCycleId === cycleId ? { cycle, rows: allRows, row, key: isCurrent ? null : (CLOUD_ENABLED ? null : `sws_schedule_v3_${cycleId}`), ref: cloudRef }
             : await loadScheduleRowForCycle(oldCycleId, editRecord.guardNo);
           const oldDayIdx = oldCtx ? getCycleDays(oldCtx.cycle).findIndex(d => d.dateString === editRecord.date) : -1;
-          if (!oldCtx || !oldCtx.row || oldDayIdx < 0 || oldCtx.row.shifts[oldDayIdx] !== 'L') {
+          if (!oldCtx || !oldCtx.row || oldDayIdx < 0 || getEffectiveShift(oldCtx.row, oldDayIdx, editRecord.date) !== 'L') {
             alert('⚠️ ไม่สามารถย้ายรายการลาได้ เพราะสถานะตารางเวรเดิมเปลี่ยนไปแล้ว กรุณาตรวจสอบตารางก่อน');
             return;
           }
@@ -1252,6 +1261,7 @@ createApp({
         editRecord.position = staff ? staff.position : row.position;
         editRecord.reason = f.reason;
         editRecord.updatedAt = new Date().toISOString();
+        editRecord.updatedBy = currentUser.value ? currentUser.value.name : 'Supervisor';
         persistLeaveUpdate(editRecord);
         showLeaveModal.value = false;
         editingLeaveId.value = null;
@@ -1417,6 +1427,8 @@ createApp({
         spareArrivals.value[idx].name = name;
         spareArrivals.value[idx].editedAt = new Date().toISOString();
         spareArrivals.value[idx].editedBy = currentUser.value ? currentUser.value.name : 'admin';
+        spareArrivals.value[idx].updatedAt = spareArrivals.value[idx].editedAt;
+        spareArrivals.value[idx].updatedBy = spareArrivals.value[idx].editedBy;
         persistSpareAdd(spareArrivals.value[idx]);
       }
       cancelEditSpare();
@@ -1551,7 +1563,8 @@ createApp({
           date: f.date, shift: f.shift, type: SPARE_TYPE, positionNo: posNo,
           positionText: spotText(posRow), positionName: posRow.position,
           positionPerson: posRow.isReliefPool ? 'โควตาสแปร์' : (posRow.isSpare ? 'ตำแหน่งว่าง' : posRow.name),
-          code: (f.code || '').trim(), name, note: (f.note || '').trim(), updatedAt: new Date().toISOString()
+          code: (f.code || '').trim(), name, note: (f.note || '').trim(),
+          updatedAt: new Date().toISOString(), updatedBy: currentUser.value ? currentUser.value.name : 'Supervisor'
         });
         sortSpareArrivals();
         persistSpareUpdate(editRecord);
@@ -1612,6 +1625,13 @@ createApp({
       if (hit) return hit;
       const idx = row.no <= 39 ? row.no - 1 : 39;
       return getPatternShift(idx, date) === 'N' ? 'N' : 'D';
+    }
+
+    // รายการลาเป็นข้อมูลอ้างอิงร่วมสำหรับทุกหน้าที่คำนวณกะ เพื่อให้ตรงกันแม้เอกสารตารางเวรซิงก์ช้า
+    function getEffectiveShift(row, dayIdx, dateString) {
+      if (!row || !Array.isArray(row.shifts)) return null;
+      if (!row.isSpare && leaveShiftIndex.value[`${row.no}|${dateString}`]) return 'L';
+      return row.shifts[dayIdx] ?? null;
     }
 
     function shiftEndMs(dateString, type) {
@@ -1768,8 +1788,10 @@ createApp({
           const swIn = resolved.movedInByTarget.get(r.no) || null;
           const spIn = spareByPosNo.get(r.no) || null;
           const isMovedOut = resolved.movedOut.has(r.no);
-          const isWorkingHere = !r.isSpare && (shiftType === 'N' ? s === 'N' : (s === 'D' || s === 'PH')) && !isMovedOut;
-          const isLeave = !r.isSpare && s === 'L' && leaveShiftOf(r, date, dateString) === shiftType;
+          // ใช้รายการลาโดยตรงด้วย เผื่อข้อมูลรายการลาบันทึกแล้ว แต่สถานะ L ในตารางเวรยังไม่ซิงก์
+          const recordedLeaveShift = leaveShiftIndex.value[`${r.no}|${dateString}`];
+          const isLeave = !r.isSpare && (recordedLeaveShift === shiftType || (s === 'L' && leaveShiftOf(r, date, dateString) === shiftType));
+          const isWorkingHere = !r.isSpare && (shiftType === 'N' ? s === 'N' : (s === 'D' || s === 'PH')) && !isMovedOut && !isLeave;
           const isVacantSched = r.isSpare && (shiftType === 'N' ? s === 'N' : (s === 'D' || s === 'PH'));
           const prio = (swIn || spIn || isWorkingHere) ? 0
             : (isLeave ? 1 : (isVacantSched ? 2 : (isMovedOut ? 3 : (s === 'H' ? 4 : 5))));
@@ -1855,7 +1877,9 @@ createApp({
       // รวมคนที่เข้าเวรแต่ไม่ถูกวางลง slot ใดเลย (เช่น กลุ่มตำแหน่งที่ปิดตามวัน)
       rows.forEach(r => {
         const shiftValue = (r.shifts && dayIdx >= 0 && dayIdx < r.shifts.length) ? r.shifts[dayIdx] : null;
-        const isWorking = !r.isSpare && (shiftType === 'N' ? shiftValue === 'N' : (shiftValue === 'D' || shiftValue === 'PH'));
+        const recordedLeaveShift = leaveShiftIndex.value[`${r.no}|${dateString}`];
+        const isLeave = !r.isSpare && (recordedLeaveShift === shiftType || (shiftValue === 'L' && leaveShiftOf(r, date, dateString) === shiftType));
+        const isWorking = !r.isSpare && (shiftType === 'N' ? shiftValue === 'N' : (shiftValue === 'D' || shiftValue === 'PH')) && !isLeave;
         if (isWorking && !occupiedNos.has(r.no) && !resolved.movedOut.has(r.no)) {
           occupiedNos.add(r.no);
           if (!excessWorkers.some(w => w.no === r.no)) excessWorkers.push(r);
@@ -2013,7 +2037,7 @@ createApp({
           const row = ctx.rows.find(r => r.no === guard.no);
           if (!row) return;
           const idx = utcDayNum(bDay.date.getFullYear(), bDay.date.getMonth(), bDay.date.getDate()) - ctx.startDayNum;
-          const shift = row.shifts[idx];
+          const shift = getEffectiveShift(row, idx, bDay.dateString);
 
           if (shift === 'D') dayShifts++;
           else if (shift === 'N') nightShifts++;
@@ -2045,7 +2069,8 @@ createApp({
       const arrivals = spareArrivals.value.filter(r => inRange(r.date)).map(r => ({
         id: r.id, date: r.date, shift: r.shift, replaceType: r.type,
         replacementCode: r.code, replacementName: r.name,
-        position: r.positionName || 'ไม่ระบุ', guardName: r.positionPerson || 'บ.ต้นสังกัดจัด', loggedBy: r.loggedBy
+        position: r.positionName || 'ไม่ระบุ', guardName: r.positionPerson || 'บ.ต้นสังกัดจัด',
+        loggedBy: r.loggedBy, timestamp: r.timestamp, updatedBy: r.updatedBy, updatedAt: r.updatedAt
       }));
       // ข้อมูลเก่าที่เคยบันทึกชื่อคนแทนไว้กับรายการลา
       const legacy = leaveRecords.value.filter(r => r.replacementName && inRange(r.date));
@@ -2106,10 +2131,10 @@ createApp({
       });
 
       const rows = scheduleData.value.map(g => {
-        const shifts = cells.map(c => {
+        const shifts = cells.map((c, cellIdx) => {
           if (!c) return '-';
           const r = c.ctx.byNo[g.no];
-          return (r && r.shifts[c.idx]) || '-';
+          return (r && getEffectiveShift(r, c.idx, days[cellIdx].dateString)) || '-';
         });
         const cnt = ch => shifts.filter(x => x === ch).length;
         const d = cnt('D'), n = cnt('N'), ph = cnt('PH');
@@ -2158,12 +2183,12 @@ createApp({
       });
       lines.push([]);
       lines.push(['รายการแจ้งลา (ขอสแปร์)']);
-      lines.push(['วันที่', 'กะ', 'รหัส', 'ชื่อ-สกุล', 'ตำแหน่ง', 'เหตุผล', 'ผู้บันทึก']);
-      schedLeaveInRange.value.forEach(r => lines.push([r.date, r.shift, r.guardCode || '-', r.guardName, r.position, r.reason, r.loggedBy]));
+      lines.push(['วันที่', 'กะ', 'รหัส', 'ชื่อ-สกุล', 'ตำแหน่ง', 'เหตุผล', 'ผู้บันทึก', 'เวลาบันทึก', 'แก้ไขล่าสุด', 'แก้ไขโดย']);
+      schedLeaveInRange.value.forEach(r => lines.push([r.date, r.shift, r.guardCode || '-', r.guardName, r.position, r.reason, r.loggedBy, formatActionTimestamp(r.timestamp), formatActionTimestamp(r.updatedAt), r.updatedBy || '']));
       lines.push([]);
       lines.push(['สแปร์ที่มาปฏิบัติงาน']);
-      lines.push(['วันที่', 'กะ', 'แทนจุด', 'รหัส', 'ชื่อ-สกุล', 'หมายเหตุ', 'ผู้บันทึก']);
-      schedSpareInRange.value.forEach(r => lines.push([r.date, r.shift, r.positionText || '-', r.code || '-', r.name, r.note || '', r.loggedBy]));
+      lines.push(['วันที่', 'กะ', 'แทนจุด', 'รหัส', 'ชื่อ-สกุล', 'หมายเหตุ', 'ผู้บันทึก', 'เวลาบันทึก', 'แก้ไขล่าสุด', 'แก้ไขโดย']);
+      schedSpareInRange.value.forEach(r => lines.push([r.date, r.shift, r.positionText || '-', r.code || '-', r.name, r.note || '', r.loggedBy, formatActionTimestamp(r.timestamp), formatActionTimestamp(r.updatedAt || r.editedAt), r.updatedBy || r.editedBy || '']));
       return lines.map(l => l.map(csvCell).join(',')).join('\r\n');
     }
 
@@ -2371,7 +2396,7 @@ createApp({
       const workingGuards = [];
       rows.forEach(r => {
         if (idx < 0 || !r.shifts || idx >= r.shifts.length) return;
-        const s = r.shifts[idx];
+        const s = getEffectiveShift(r, idx, f.date);
         const rowShift = s === 'N' ? 'N' : (s === 'D' || s === 'PH') ? 'D' : (s === 'L' ? leaveShiftOf(r, d, f.date) : null);
 
         // คนที่จะย้ายไปทำแทนจุดอื่นได้: ต้องเป็นคนประจำที่มาเข้าเวรในกะนั้นจริงๆ และยังไม่ถูกย้ายในวัน/กะนั้น
@@ -2452,7 +2477,7 @@ createApp({
       }
       if (ctx) {
         const idx = utcDayNum(d.getFullYear(), d.getMonth(), d.getDate()) - ctx.startDayNum;
-        const s = (toRow.shifts && idx >= 0 && idx < toRow.shifts.length) ? toRow.shifts[idx] : null;
+        const s = (toRow.shifts && idx >= 0 && idx < toRow.shifts.length) ? getEffectiveShift(toRow, idx, f.date) : null;
         const rowShift = s === 'N' ? 'N' : (s === 'D' || s === 'PH') ? 'D' : null;
         const resolved = resolveDayShiftSwaps(f.date, f.shift);
         if (!toRow.isSpare && rowShift === f.shift && !resolved.movedOut.has(toNo)) {
@@ -2645,7 +2670,7 @@ createApp({
           const dailyDetails = [];
 
           days.forEach((day, dIdx) => {
-            const s = guard.shifts[dIdx];
+            const s = getEffectiveShift(guard, dIdx, day.dateString);
             const isPH = day.isHoliday || false; // วันนักขัตฤกษ์จริง
 
             // กรณีวันนักขัตฤกษ์ที่ไม่ได้มาทำงาน (H หรือ L แต่วันนั้นเป็น PH)
@@ -2836,7 +2861,7 @@ createApp({
       if (!scheduleData.value.length) return 0;
       const regular = scheduleData.value.reduce((acc, guard) => {
         if (guard.isSpare) return acc; // ตำแหน่งว่าง / แถว 40 ไม่ใช่คนจริง
-        const s = guard.shifts[dayIdx];
+        const s = getEffectiveShift(guard, dayIdx, currentCycleDays.value[dayIdx]?.dateString);
         return acc + ((s === shiftType || (shiftType === 'D' && s === 'PH')) ? 1 : 0);
       }, 0);
       const day = currentCycleDays.value[dayIdx];
@@ -2915,6 +2940,11 @@ createApp({
 
     function editShift(guard, sIdx) {
       if (!isAdmin.value || !scheduleEditMode.value) return;
+      const day = currentCycleDays.value[sIdx];
+      if (day && leaveShiftIndex.value[`${guard.no}|${day.dateString}`]) {
+        alert('⚠️ วันที่นี้มีรายการแจ้งลาอยู่ กรุณาแก้ไขหรือยกเลิกรายการลาในหัวข้อแจ้งคนลาก่อน');
+        return;
+      }
       const current = guard.shifts[sIdx];
       const choices = ['D', 'N', 'H', 'PH', 'L'];
       const currentIdx = choices.indexOf(current);
@@ -2925,7 +2955,7 @@ createApp({
 
     function countShifts(guard, shiftChar) {
       if (!guard || !guard.shifts) return 0;
-      return guard.shifts.filter(s => s === shiftChar).length;
+      return guard.shifts.filter((_, idx) => getEffectiveShift(guard, idx, currentCycleDays.value[idx]?.dateString) === shiftChar).length;
     }
 
     // ชั่วโมงรวมในรอบ และชั่วโมงสูงสุดต่อ "สัปดาห์ปฏิทิน (จันทร์-อาทิตย์)" ใช้ตรวจ GDDL ไม่เกิน 60 ชม./สัปดาห์
@@ -2933,7 +2963,7 @@ createApp({
     function weeklyHoursStats(guard) {
       if (!guard || !guard.shifts) return { total: 0, maxWeek: 0 };
       const days = currentCycleDays.value;
-      const hrs = guard.shifts.map(s => shiftHours(guard.position, s));
+      const hrs = guard.shifts.map((_, idx) => shiftHours(guard.position, getEffectiveShift(guard, idx, days[idx]?.dateString)));
       const total = hrs.reduce((a, b) => a + b, 0);
       let maxWeek = 0;
       let weekSum = 0;
@@ -2997,7 +3027,7 @@ createApp({
       // นับจาก leaveRecords เฉพาะในรอบที่เปิดอยู่
       const fromLeave = currentCycleLeaves.value.filter(r => r.guardNo === g.no).length;
       // นับจากเซลล์ที่เป็น L ในตาราง (กรณีแก้ไขตรงๆ)
-      const fromShift = (g.shifts || []).filter(s => s === 'L').length;
+      const fromShift = (g.shifts || []).filter((_, idx) => getEffectiveShift(g, idx, currentCycleDays.value[idx]?.dateString) === 'L').length;
       return Math.max(fromLeave, fromShift);
     });
 
@@ -3345,6 +3375,8 @@ createApp({
       currentCycleDays,
       scheduleData,
       isWeekend,
+      getEffectiveShift,
+      formatActionTimestamp,
       getShiftStyle,
       editShift,
       countShifts,
