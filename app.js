@@ -17,8 +17,9 @@ function safeParse(key, fallback) {
   }
 }
 
-// มาตรฐาน GDDL 5/2: ชั่วโมงทำงานรวมไม่เกิน 60 ชม. ต่อสัปดาห์ (จันทร์-อาทิตย์)
+// มาตรฐาน GDDL 5/2: ทำงานไม่เกิน 5 วัน และไม่เกิน 60 ชั่วโมงต่อสัปดาห์ (จันทร์-อาทิตย์)
 const GDDL_MAX_WEEK_HOURS = 60;
+const GDDL_MAX_WEEK_DAYS = 5;
 
 // รหัส PIN ก่อนเข้าดูตาราง (หน้าล็อกฝั่งเบราว์เซอร์ เปลี่ยนรหัสได้ที่นี่)
 const ACCESS_PIN = '5353';
@@ -932,6 +933,8 @@ createApp({
     }
 
     const scheduleData = ref([]);
+    const gddlBoundaryLoaded = ref(!CLOUD_ENABLED);
+    const scheduleRowsReady = ref(!CLOUD_ENABLED);
     const scheduleEditMode = ref(false);
     const scheduleEditOriginal = ref(null);
     const scheduleEditDirty = ref(false);
@@ -980,6 +983,7 @@ createApp({
       const cycle = currentCycle.value;
       if (CLOUD_ENABLED) {
         // แสดงค่าจากแพทเทิร์นทันที แล้วนำแถวที่ถูกแก้ไขในระบบกลางมาทับแบบเรียลไทม์
+        scheduleRowsReady.value = false;
         scheduleData.value = buildCycleRows(cycle);
         subscribeCycleRows(cycle);
         return;
@@ -989,9 +993,11 @@ createApp({
         // รอบที่เคยบันทึกไว้: ซิงก์ชื่อ/ตำแหน่งให้ตรงกับทะเบียนล่าสุด (เผื่อแก้รายชื่อตอนอยู่รอบอื่น)
         syncRowsWithRoster(saved);
         scheduleData.value = saved;
+        scheduleRowsReady.value = true;
         return;
       }
       scheduleData.value = buildCycleRows(cycle);
+      scheduleRowsReady.value = true;
       saveSchedule();
     }
 
@@ -1423,8 +1429,16 @@ createApp({
       if (!name) { alert('⚠️ กรุณากรอกชื่อ-สกุลสแปร์'); return; }
       const idx = spareArrivals.value.findIndex(s => s.id === editingSpareId.value);
       if (idx !== -1) {
-        spareArrivals.value[idx].code = spareEditForm.value.code.trim();
-        spareArrivals.value[idx].name = name;
+        const current = spareArrivals.value[idx];
+        const candidate = { ...current, code: spareEditForm.value.code.trim(), name };
+        const stats = getSpareWeeklyGddlStats(candidate, current.id, current);
+        const previousStats = getSpareWeeklyGddlStats(current);
+        if (stats.violationScore > 0 && stats.violationScore > previousStats.violationScore) {
+          alert(`⚠️ แก้ไขไม่ได้ เพราะจะทำให้สแปร์ทำงาน ${stats.maxWeekDays} วัน / ${stats.maxWeek} ชม. ในสัปดาห์เดียว (เกณฑ์ไม่เกิน ${GDDL_MAX_WEEK_DAYS} วัน และ ${GDDL_MAX_WEEK_HOURS} ชม.)`);
+          return;
+        }
+        spareArrivals.value[idx].code = candidate.code;
+        spareArrivals.value[idx].name = candidate.name;
         spareArrivals.value[idx].editedAt = new Date().toISOString();
         spareArrivals.value[idx].editedBy = currentUser.value ? currentUser.value.name : 'admin';
         spareArrivals.value[idx].updatedAt = spareArrivals.value[idx].editedAt;
@@ -1437,6 +1451,7 @@ createApp({
     const SHIFT_END = { D: { h: 18, m: 30, nextDay: false }, N: { h: 6, m: 30, nextDay: true } }; // เช้าจบ 18:30 / ดึกจบ 06:30 วันถัดไป
     const nowTick = ref(Date.now());
     const spareArrivals = ref([]);
+    const spareArrivalsReady = ref(!CLOUD_ENABLED);
     const showSpareModal = ref(false);
     const editingSpareArrivalId = ref(null);
     const spareForm = ref({ date: fmtDate(new Date()), shift: 'D', type: SPARE_TYPE, positionNo: '', code: '', name: '', note: '' });
@@ -1445,10 +1460,12 @@ createApp({
     function initSpareArrivals() {
       if (CLOUD_ENABLED) {
         spareArrivals.value = [];
+        spareArrivalsReady.value = false;
         return;
       }
       const saved = safeParse('sws_spare_arrivals', []);
       spareArrivals.value = Array.isArray(saved) ? saved : [];
+      spareArrivalsReady.value = true;
     }
 
     function saveSpareArrivals() {
@@ -1484,6 +1501,50 @@ createApp({
         String(b.date).localeCompare(String(a.date)) || String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
     }
 
+    function sparePersonMatches(a, b) {
+      const codeA = String(a.code || '').trim().toUpperCase();
+      const codeB = String(b.code || '').trim().toUpperCase();
+      if (codeA && codeB) return codeA === codeB;
+      const nameA = String(a.name || '').trim().toLowerCase().replace(/\s+/g, '');
+      const nameB = String(b.name || '').trim().toLowerCase().replace(/\s+/g, '');
+      return !!nameA && nameA === nameB;
+    }
+
+    // นับชั่วโมงและวันของสแปร์จากทุกกะในสัปดาห์เดียวกัน (จันทร์-อาทิตย์) รวมรายการข้ามรอบเงินเดือน
+    function getSpareWeeklyGddlStats(person, excludeId = null, previousIdentity = null) {
+      if (!person || !person.date) return { maxWeek: 0, maxWeekDays: 0, violationScore: 0 };
+      const records = spareArrivals.value.filter(a => String(a.id) !== String(excludeId)
+        && (sparePersonMatches(a, person) || (previousIdentity && sparePersonMatches(a, previousIdentity))));
+      records.push(person);
+      const byShift = new Map();
+      records.forEach(rec => {
+        if (!rec.date || !['D', 'N'].includes(rec.shift)) return;
+        const key = `${rec.date}|${rec.shift}`;
+        const hours = getPositionWorkHours(rec.positionName || rec.positionText || '', rec.shift).hours || 12;
+        byShift.set(key, Math.max(byShift.get(key) || 0, hours));
+      });
+      const weeks = new Map();
+      byShift.forEach((hours, key) => {
+        const dateString = key.slice(0, 10);
+        const date = parseDate(dateString);
+        if (isNaN(date.getTime())) return;
+        const monday = new Date(date);
+        monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+        const weekKey = fmtDate(monday);
+        const week = weeks.get(weekKey) || { hours: 0, days: new Set() };
+        week.hours += hours;
+        week.days.add(dateString);
+        weeks.set(weekKey, week);
+      });
+      let maxWeek = 0, maxWeekDays = 0, violationScore = 0;
+      weeks.forEach(week => {
+        maxWeek = Math.max(maxWeek, week.hours);
+        maxWeekDays = Math.max(maxWeekDays, week.days.size);
+        violationScore += Math.max(0, week.hours - GDDL_MAX_WEEK_HOURS) + (Math.max(0, week.days.size - GDDL_MAX_WEEK_DAYS) * 12);
+      });
+      return { maxWeek, maxWeekDays, violationScore };
+    }
+
     // เปิดหน้าต่างบันทึกสแปร์ (กำหนดวันที่/กะ/จุดที่เข้าแทน ล่วงหน้าได้ เช่น กดจากรายการจุดขาด)
     function openSpareModal(date, shift, positionNo) {
       editingSpareArrivalId.value = null;
@@ -1498,6 +1559,7 @@ createApp({
     }
 
     function submitSpare() {
+      if (!spareArrivalsReady.value) { alert('⏳ กำลังโหลดประวัติการทำงานของสแปร์ กรุณารอสักครู่ก่อนบันทึก'); return; }
       const f = spareForm.value;
       const editRecord = editingSpareArrivalId.value ? spareArrivals.value.find(a => a.id === editingSpareArrivalId.value) : null;
       if (editingSpareArrivalId.value && !editRecord) {
@@ -1543,9 +1605,19 @@ createApp({
         alert(`⚠️ บันทึกไม่ได้: จุด No.${posNo} ไม่ใช่ตำแหน่งว่างตามจำนวนที่ Fix ไว้ หรือมีผู้ปฏิบัติงานแล้ว (${occupant})`);
         return;
       }
-      const dup = spareArrivals.value.some(a => a.id !== (editRecord && editRecord.id) && a.date === f.date && a.shift === f.shift && String(a.name).trim().toLowerCase() === name.toLowerCase());
+      const candidateRecord = {
+        ...(editRecord || {}), date: f.date, shift: f.shift, positionName: posRow.position,
+        code: (f.code || '').trim(), name
+      };
+      const dup = spareArrivals.value.some(a => a.id !== (editRecord && editRecord.id) && a.date === f.date && a.shift === f.shift && sparePersonMatches(a, candidateRecord));
       if (dup) {
-        alert('⚠️ มีชื่อนี้บันทึกไว้ในกะนี้แล้ว');
+        alert('⚠️ มีสแปร์คนนี้ (รหัส/ชื่อเดียวกัน) บันทึกไว้ในกะนี้แล้ว');
+        return;
+      }
+      const gddl = getSpareWeeklyGddlStats(candidateRecord, editRecord ? editRecord.id : null, editRecord);
+      const previousGddl = editRecord ? getSpareWeeklyGddlStats(editRecord) : null;
+      if (gddl.violationScore > 0 && (!editRecord || gddl.violationScore > previousGddl.violationScore)) {
+        alert(`⚠️ บันทึกไม่ได้: ${name} จะทำงาน ${gddl.maxWeekDays} วัน / ${gddl.maxWeek} ชม. ในสัปดาห์เดียว (เกณฑ์ไม่เกิน ${GDDL_MAX_WEEK_DAYS} วัน และ ${GDDL_MAX_WEEK_HOURS} ชม.)`);
         return;
       }
       const taken = spareArrivals.value.find(a => a.id !== (editRecord && editRecord.id) && a.date === f.date && a.shift === f.shift && Number(a.positionNo) === posNo);
@@ -2884,6 +2956,7 @@ createApp({
     // ตารางเวรเริ่มต้นเป็นโหมดดูอย่างเดียว; Admin ต้องเปิดโหมดแก้ไขโดยตั้งใจก่อน
     function beginScheduleEdit() {
       if (!isAdmin.value || scheduleEditMode.value) return;
+      if (!gddlBoundaryLoaded.value || !scheduleRowsReady.value) { loadGddlBoundaryCycles(); alert('⏳ กำลังโหลดตารางเวรของสัปดาห์ที่คาบเกี่ยว กรุณารอสักครู่ก่อนแก้ไข'); return; }
       scheduleEditOriginal.value = JSON.parse(JSON.stringify(scheduleData.value));
       scheduleEditDirty.value = false;
       scheduleEditMode.value = true;
@@ -2918,6 +2991,13 @@ createApp({
 
     function saveScheduleEdits() {
       if (!isAdmin.value || !scheduleEditMode.value) return;
+      if (!gddlBoundaryLoaded.value || !scheduleRowsReady.value) { alert('⏳ กำลังโหลดข้อมูลตารางเวรสำหรับตรวจ GDDL กรุณารอสักครู่'); return; }
+      const violations = scheduleData.value.filter(g => !g.isSpare && !g.isReliefPool).map(g => ({ guard: g, stats: weeklyHoursStats(g) }))
+        .filter(x => x.stats.maxWeek > GDDL_MAX_WEEK_HOURS || x.stats.maxWeekDays > GDDL_MAX_WEEK_DAYS);
+      if (violations.length) {
+        alert('⚠️ บันทึกไม่ได้ เพราะมีตารางเกิน GDDL 5/2:\n' + violations.slice(0, 8).map(x => `${x.guard.name}: ${x.stats.maxWeekDays} วัน / ${x.stats.maxWeek} ชม.`).join('\n'));
+        return;
+      }
       if (scheduleEditHasChanges() && !confirm('ยืนยันบันทึกการเปลี่ยนแปลงตารางเวรหรือไม่?')) return;
       const count = commitScheduleEditChanges();
       alert(count ? '✅ บันทึกการแก้ไขตารางเวรแล้ว' : 'ไม่มีการเปลี่ยนแปลงตารางเวร');
@@ -2933,6 +3013,13 @@ createApp({
     function finishScheduleEditBeforeNavigation() {
       if (!scheduleEditMode.value) return true;
       if (!scheduleEditHasChanges()) { resetScheduleEditState(); return true; }
+      if (!gddlBoundaryLoaded.value || !scheduleRowsReady.value) { alert('⏳ กำลังโหลดข้อมูลตารางเวรสำหรับตรวจ GDDL กรุณารอสักครู่'); return false; }
+      const violations = scheduleData.value.filter(g => !g.isSpare && !g.isReliefPool).map(g => ({ guard: g, stats: weeklyHoursStats(g) }))
+        .filter(x => x.stats.maxWeek > GDDL_MAX_WEEK_HOURS || x.stats.maxWeekDays > GDDL_MAX_WEEK_DAYS);
+      if (violations.length) {
+        alert('⚠️ ยังออกจากโหมดแก้ไขไม่ได้ เพราะมีตารางเกิน GDDL 5/2:\n' + violations.slice(0, 8).map(x => `${x.guard.name}: ${x.stats.maxWeekDays} วัน / ${x.stats.maxWeek} ชม.`).join('\n'));
+        return false;
+      }
       if (!confirm('มีการแก้ไขตารางเวรที่ยังไม่บันทึก กดตกลงเพื่อบันทึกก่อนออกจากหน้านี้ หรือกดยกเลิกเพื่ออยู่หน้านี้')) return false;
       commitScheduleEditChanges();
       return true;
@@ -2949,7 +3036,23 @@ createApp({
       const choices = ['D', 'N', 'H', 'PH', 'L'];
       const currentIdx = choices.indexOf(current);
       const nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % choices.length;
+      const beforeStats = weeklyHoursStats(guard);
       guard.shifts[sIdx] = choices[nextIdx];
+      const afterStats = weeklyHoursStats(guard);
+      if (day) {
+        const monday = parseDate(day.dateString);
+        monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+        const weekKey = fmtDate(monday);
+        const beforeWeek = beforeStats.weeks.find(w => w.weekStart === weekKey);
+        const afterWeek = afterStats.weeks.find(w => w.weekStart === weekKey);
+        const exceeds = afterWeek && (afterWeek.hours > GDDL_MAX_WEEK_HOURS || afterWeek.workDays > GDDL_MAX_WEEK_DAYS);
+        const increased = !beforeWeek || afterWeek.hours > beforeWeek.hours || afterWeek.workDays > beforeWeek.workDays;
+        if (exceeds && increased) {
+          guard.shifts[sIdx] = current;
+          alert(`⚠️ เปลี่ยนกะไม่ได้ เพราะจะทำให้ ${guard.name} ทำงาน ${afterWeek.workDays} วัน / ${afterWeek.hours} ชม. ในสัปดาห์นี้ เกินเกณฑ์ GDDL 5/2`);
+          return;
+        }
+      }
       scheduleEditDirty.value = scheduleEditHasChanges();
     }
 
@@ -2958,29 +3061,76 @@ createApp({
       return guard.shifts.filter((_, idx) => getEffectiveShift(guard, idx, currentCycleDays.value[idx]?.dateString) === shiftChar).length;
     }
 
-    // ชั่วโมงรวมในรอบ และชั่วโมงสูงสุดต่อ "สัปดาห์ปฏิทิน (จันทร์-อาทิตย์)" ใช้ตรวจ GDDL ไม่เกิน 60 ชม./สัปดาห์
-    // หมายเหตุ: สัปดาห์ที่คาบเกี่ยวหัว/ท้ายรอบ (เริ่ม 23 / สิ้นสุด 22) จะนับเฉพาะวันที่อยู่ในรอบที่เลือก
+    function getGddlWeekWindowDays() {
+      const cycleDays = currentCycleDays.value;
+      if (!cycleDays.length) return [];
+      const start = parseDate(cycleDays[0].dateString);
+      start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+      const end = parseDate(cycleDays[cycleDays.length - 1].dateString);
+      end.setDate(end.getDate() + (6 - ((end.getDay() + 6) % 7)));
+      const days = [];
+      for (const d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) days.push({ date: new Date(d) });
+      return days;
+    }
+
+    async function loadGddlBoundaryCycles() {
+      if (!CLOUD_ENABLED) { gddlBoundaryLoaded.value = true; return; }
+      gddlBoundaryLoaded.value = false;
+      let loaded = false;
+      try { loaded = await loadCyclesForDays(getGddlWeekWindowDays()); }
+      finally { gddlBoundaryLoaded.value = loaded; }
+    }
+
+    // คิดสัปดาห์เต็ม จันทร์-อาทิตย์ แม้ช่วงนั้นจะข้ามรอบเงินเดือน
     function weeklyHoursStats(guard) {
-      if (!guard || !guard.shifts) return { total: 0, maxWeek: 0 };
+      if (!guard || !guard.shifts) return { total: 0, maxWeek: 0, maxWeekDays: 0, weeks: [] };
       const days = currentCycleDays.value;
       const hrs = guard.shifts.map((_, idx) => shiftHours(guard.position, getEffectiveShift(guard, idx, days[idx]?.dateString)));
       const total = hrs.reduce((a, b) => a + b, 0);
-      let maxWeek = 0;
-      let weekSum = 0;
-      hrs.forEach((h, i) => {
-        if (i > 0 && days[i] && days[i].date.getDay() === 1) { // เริ่มสัปดาห์ใหม่ที่วันจันทร์
-          maxWeek = Math.max(maxWeek, weekSum);
-          weekSum = 0;
-        }
-        weekSum += h;
+      const weekStarts = new Map();
+      days.forEach(day => {
+        const monday = parseDate(day.dateString);
+        monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+        weekStarts.set(fmtDate(monday), monday);
       });
-      maxWeek = Math.max(maxWeek, weekSum);
-      return { total, maxWeek };
+      const weeks = [...weekStarts.entries()].map(([weekStart, monday]) => {
+        let hours = 0, workDays = 0;
+        for (let i = 0; i < 7; i++) {
+          const date = new Date(monday);
+          date.setDate(date.getDate() + i);
+          const dateString = fmtDate(date);
+          const ctx = getCycleContext(cycleIdForDate(date));
+          const row = ctx && ctx.rows.find(r => !r.isSpare && guard.code && String(r.code || '').trim() === String(guard.code).trim())
+            || ctx && ctx.rows.find(r => !r.isSpare && String(r.name || '').trim() === String(guard.name || '').trim());
+          if (!row) continue;
+          const idx = utcDayNum(date.getFullYear(), date.getMonth(), date.getDate()) - ctx.startDayNum;
+          const shift = getEffectiveShift(row, idx, dateString);
+          const shiftHour = shiftHours(row.position || guard.position, shift);
+          hours += shiftHour;
+          if (shiftHour > 0) workDays++;
+        }
+        return { weekStart, hours, workDays };
+      });
+      return {
+        total,
+        maxWeek: Math.max(0, ...weeks.map(w => w.hours)),
+        maxWeekDays: Math.max(0, ...weeks.map(w => w.workDays)),
+        weeks
+      };
+    }
+
+    const scheduleGddlStats = computed(() => new Map(
+      scheduleData.value.filter(g => !g.isSpare && !g.isReliefPool).map(g => [Number(g.no), weeklyHoursStats(g)])
+    ));
+
+    function getScheduleGddlStats(guard) {
+      return scheduleGddlStats.value.get(Number(guard && guard.no)) || { maxWeek: 0, maxWeekDays: 0, weeks: [] };
     }
 
     function checkGDDL(guard) {
-      if (!guard) return true;
-      return weeklyHoursStats(guard).maxWeek <= GDDL_MAX_WEEK_HOURS;
+      if (!guard || guard.isSpare || guard.isReliefPool || !gddlBoundaryLoaded.value || !scheduleRowsReady.value) return false;
+      const stats = getScheduleGddlStats(guard);
+      return stats.maxWeek <= GDDL_MAX_WEEK_HOURS && stats.maxWeekDays <= GDDL_MAX_WEEK_DAYS;
     }
 
     function isWeekend(dateObj) {
@@ -3034,7 +3184,7 @@ createApp({
     const selectedGuardStats = computed(() => {
       if (!selectedGuard.value) return null;
       const st = weeklyHoursStats(selectedGuard.value);
-      return { total: st.total, maxWeek: st.maxWeek, ok: st.maxWeek <= GDDL_MAX_WEEK_HOURS };
+      return { total: st.total, maxWeek: st.maxWeek, maxWeekDays: st.maxWeekDays, ok: st.maxWeek <= GDDL_MAX_WEEK_HOURS && st.maxWeekDays <= GDDL_MAX_WEEK_DAYS };
     });
 
     function selectTab(tab) {
@@ -3147,9 +3297,11 @@ createApp({
       unsubRows = fbDb.collection('schedules').doc(cycle.id).collection('rows').onSnapshot(snap => {
         if (rowsCycleId !== cycle.id || snap.metadata.hasPendingWrites) return;
         scheduleData.value = overlayRows(buildCycleRows(cycle), snap.docs.map(d => d.data()), cycle);
+        scheduleRowsReady.value = true;
         cloudStatus.value = 'online';
       }, err => {
         console.warn('อ่านตารางเวรจากระบบกลางไม่ได้', err);
+        scheduleRowsReady.value = false;
         cloudStatus.value = 'error';
       });
     }
@@ -3160,13 +3312,14 @@ createApp({
     }
 
     async function loadCyclesForDays(days) {
-      if (!CLOUD_ENABLED) return;
+      if (!CLOUD_ENABLED) return true;
+      let allLoaded = true;
       const ids = new Set();
       days.forEach(d => ids.add(cycleIdForDate(d.date)));
       for (const id of ids) {
-        if (id === currentCycle.value.id || cloudCycleCache.value[id]) continue;
+        if (id === currentCycle.value.id) continue;
         const cycle = payrollCycles.value.find(c => c.id === id);
-        if (!cycle) continue;
+        if (!cycle) { allLoaded = false; continue; }
         try {
           const snap = await fbDb.collection('schedules').doc(id).collection('rows').get();
           cloudCycleCache.value = {
@@ -3175,8 +3328,10 @@ createApp({
           };
         } catch (e) {
           console.warn('โหลดตารางรอบ ' + id + ' ไม่ได้', e);
+          allLoaded = false;
         }
       }
+      return allLoaded;
     }
 
     function startCloudListeners() {
@@ -3211,6 +3366,7 @@ createApp({
       fbDb.collection('spareArrivals').onSnapshot(snap => {
         if (snap.metadata.hasPendingWrites) return;
         spareArrivals.value = snap.docs.map(d => d.data());
+        spareArrivalsReady.value = true;
         sortSpareArrivals();
         cloudStatus.value = 'online';
       }, onErr('spareArrivals'));
@@ -3298,6 +3454,7 @@ createApp({
       initPositionSwaps();
       initWageConfig();
       initSchedule();
+      loadGddlBoundaryCycles();
       if (CLOUD_ENABLED) startCloudListeners();
       // อัปเดตเวลาทุกนาที เพื่อให้สถานะ "รอสแปร์ -> ขาด" เปลี่ยนเองเมื่อหมดกะ
       if (typeof setInterval === 'function') setInterval(() => { nowTick.value = Date.now(); }, 60000);
@@ -3309,6 +3466,7 @@ createApp({
 
     watch(selectedCycleIndex, () => {
       initSchedule();
+      loadGddlBoundaryCycles();
       // ตั้งช่วงวางบิลเริ่มต้นให้ตรงกับรอบที่เลือก (ผู้ใช้ยังแก้เองได้)
       const c = currentCycle.value;
       billingStartDate.value = fmtDate(new Date(c.startYear, c.startMonthNum - 1, 23));
@@ -3374,9 +3532,12 @@ createApp({
       currentCycle,
       currentCycleDays,
       scheduleData,
+      gddlBoundaryLoaded,
+      scheduleRowsReady,
       isWeekend,
       getEffectiveShift,
       formatActionTimestamp,
+      getScheduleGddlStats,
       getShiftStyle,
       editShift,
       countShifts,
@@ -3384,6 +3545,8 @@ createApp({
       activeStaff,
       nowTick,
       spareArrivals,
+      getSpareWeeklyGddlStats,
+      gddlMaxWeekDays: GDDL_MAX_WEEK_DAYS,
       showSpareModal,
       spareForm,
       editingSpareArrivalId,
