@@ -1433,8 +1433,8 @@ createApp({
         const candidate = { ...current, code: spareEditForm.value.code.trim(), name };
         const stats = getSpareWeeklyGddlStats(candidate, current.id, current);
         const previousStats = getSpareWeeklyGddlStats(current);
-        if (stats.violationScore > 0 && stats.violationScore > previousStats.violationScore) {
-          alert(`⚠️ แก้ไขไม่ได้ เพราะจะทำให้สแปร์ทำงาน ${stats.maxWeekDays} วัน / ${stats.maxWeek} ชม. ในสัปดาห์เดียว (เกณฑ์ไม่เกิน ${GDDL_MAX_WEEK_DAYS} วัน และ ${GDDL_MAX_WEEK_HOURS} ชม.)`);
+        if (stats.violationScore > previousStats.violationScore) {
+          alert(`⚠️ แก้ไขไม่ได้: สัปดาห์ ${stats.weekStart} ถึง ${stats.weekEnd} จะเป็น ${stats.weekDays} วัน / ${stats.weekHours} ชม. (เกณฑ์ไม่เกิน ${GDDL_MAX_WEEK_DAYS} วัน และ ${GDDL_MAX_WEEK_HOURS} ชม.)`);
           return;
         }
         spareArrivals.value[idx].code = candidate.code;
@@ -1511,11 +1511,11 @@ createApp({
     }
 
     // นับชั่วโมงและวันของสแปร์จากทุกกะในสัปดาห์เดียวกัน (จันทร์-อาทิตย์) รวมรายการข้ามรอบเงินเดือน
-    function getSpareWeeklyGddlStats(person, excludeId = null, previousIdentity = null) {
-      if (!person || !person.date) return { maxWeek: 0, maxWeekDays: 0, violationScore: 0 };
+    function getSpareWeeklyGddlStats(person, excludeId = null, previousIdentity = null, includePerson = true) {
+      if (!person || !person.date) return { maxWeek: 0, maxWeekDays: 0, violationScore: 0, weekHours: 0, weekDays: 0, weekStart: '', weekEnd: '' };
       const records = spareArrivals.value.filter(a => String(a.id) !== String(excludeId)
         && (sparePersonMatches(a, person) || (previousIdentity && sparePersonMatches(a, previousIdentity))));
-      records.push(person);
+      if (includePerson) records.push(person);
       const byShift = new Map();
       records.forEach(rec => {
         if (!rec.date || !['D', 'N'].includes(rec.shift)) return;
@@ -1542,7 +1542,17 @@ createApp({
         maxWeekDays = Math.max(maxWeekDays, week.days.size);
         violationScore += Math.max(0, week.hours - GDDL_MAX_WEEK_HOURS) + (Math.max(0, week.days.size - GDDL_MAX_WEEK_DAYS) * 12);
       });
-      return { maxWeek, maxWeekDays, violationScore };
+      const recordDate = parseDate(person.date);
+      recordDate.setDate(recordDate.getDate() - ((recordDate.getDay() + 6) % 7));
+      const weekStart = fmtDate(recordDate);
+      const weekEndDate = new Date(recordDate);
+      weekEndDate.setDate(weekEndDate.getDate() + 6);
+      const currentWeek = weeks.get(weekStart) || { hours: 0, days: new Set() };
+      return {
+        maxWeek, maxWeekDays, violationScore,
+        weekStart, weekEnd: fmtDate(weekEndDate),
+        weekHours: currentWeek.hours, weekDays: currentWeek.days.size
+      };
     }
 
     // เปิดหน้าต่างบันทึกสแปร์ (กำหนดวันที่/กะ/จุดที่เข้าแทน ล่วงหน้าได้ เช่น กดจากรายการจุดขาด)
@@ -1615,9 +1625,11 @@ createApp({
         return;
       }
       const gddl = getSpareWeeklyGddlStats(candidateRecord, editRecord ? editRecord.id : null, editRecord);
-      const previousGddl = editRecord ? getSpareWeeklyGddlStats(editRecord) : null;
-      if (gddl.violationScore > 0 && (!editRecord || gddl.violationScore > previousGddl.violationScore)) {
-        alert(`⚠️ บันทึกไม่ได้: ${name} จะทำงาน ${gddl.maxWeekDays} วัน / ${gddl.maxWeek} ชม. ในสัปดาห์เดียว (เกณฑ์ไม่เกิน ${GDDL_MAX_WEEK_DAYS} วัน และ ${GDDL_MAX_WEEK_HOURS} ชม.)`);
+      const previousGddl = editRecord
+        ? getSpareWeeklyGddlStats(editRecord)
+        : getSpareWeeklyGddlStats(candidateRecord, null, null, false);
+      if (gddl.violationScore > previousGddl.violationScore) {
+        alert(`⚠️ บันทึกไม่ได้: ${name} จะทำงาน ${gddl.weekDays} วัน / ${gddl.weekHours} ชม. ในสัปดาห์ ${gddl.weekStart} ถึง ${gddl.weekEnd} (เกณฑ์ไม่เกิน ${GDDL_MAX_WEEK_DAYS} วัน และ ${GDDL_MAX_WEEK_HOURS} ชม.)`);
         return;
       }
       const taken = spareArrivals.value.find(a => a.id !== (editRecord && editRecord.id) && a.date === f.date && a.shift === f.shift && Number(a.positionNo) === posNo);

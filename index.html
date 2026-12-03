@@ -688,7 +688,7 @@
         <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 class="text-base font-bold text-slate-800">สแปร์ที่มาปฏิบัติงาน</h2>
-            <p class="text-xs text-slate-500">บันทึกชื่อสแปร์จริงที่มาในแต่ละกะ พร้อมเลือกว่าเข้าแทนจุดไหน · ระบบรวมชั่วโมงข้ามรอบและไม่ให้บันทึกเกิน GDDL 5/2 (ไม่เกิน 5 วัน / 60 ชม. ต่อสัปดาห์)</p>
+            <p class="text-xs text-slate-500">บันทึกชื่อสแปร์จริงที่มาในแต่ละกะ พร้อมเลือกว่าเข้าแทนจุดไหน · ช่อง GDDL แสดงยอดของสัปดาห์นั้น เมื่อครบ 5/5 วันจะแจ้งครบโควตา และระบบไม่ให้บันทึกเกิน 5 วัน / 60 ชม.</p>
           </div>
           <button v-if="isAdmin || isSupervisor" @click="openSpareModal()" class="bg-purple-600 hover:bg-purple-500 text-white font-bold px-3.5 py-2 rounded-lg text-xs shadow-sm transition flex items-center gap-1.5">
             ➕ บันทึกสแปร์ที่มา
@@ -720,7 +720,13 @@
                   <td class="p-2.5 text-center text-slate-500">{{ idx + 1 }}</td>
                   <td class="p-2.5 font-mono font-bold">{{ rec.date }}</td>
                   <td class="p-2.5 text-center font-bold" :class="rec.shift === 'D' ? 'text-amber-600' : 'text-indigo-600'">{{ rec.shift === 'D' ? 'เช้า (D)' : 'ดึก (N)' }}</td>
-                  <td class="p-2.5 text-center text-[10px] font-semibold whitespace-nowrap" :class="getSpareWeeklyGddlStats(rec).maxWeek > gddlMaxWeekHours || getSpareWeeklyGddlStats(rec).maxWeekDays > gddlMaxWeekDays ? 'text-red-700 bg-red-50' : 'text-emerald-700'">{{ getSpareWeeklyGddlStats(rec).maxWeekDays }}/{{ gddlMaxWeekDays }} วัน · {{ getSpareWeeklyGddlStats(rec).maxWeek }}/{{ gddlMaxWeekHours }} ชม.</td>
+                  <td class="p-2.5 text-center text-[10px] font-semibold whitespace-nowrap"
+                      :title="'สัปดาห์ ' + getSpareWeeklyGddlStats(rec).weekStart + ' ถึง ' + getSpareWeeklyGddlStats(rec).weekEnd"
+                      :class="getSpareWeeklyGddlStats(rec).weekDays > gddlMaxWeekDays || getSpareWeeklyGddlStats(rec).weekHours > gddlMaxWeekHours ? 'text-red-700 bg-red-50' : (getSpareWeeklyGddlStats(rec).weekDays >= gddlMaxWeekDays || getSpareWeeklyGddlStats(rec).weekHours >= gddlMaxWeekHours ? 'text-amber-800 bg-amber-50' : 'text-emerald-700')">
+                    <span v-if="getSpareWeeklyGddlStats(rec).weekDays > gddlMaxWeekDays || getSpareWeeklyGddlStats(rec).weekHours > gddlMaxWeekHours">⚠️ เกิน</span>
+                    <span v-else-if="getSpareWeeklyGddlStats(rec).weekDays >= gddlMaxWeekDays || getSpareWeeklyGddlStats(rec).weekHours >= gddlMaxWeekHours">✓ ครบโควตา · </span>
+                    {{ getSpareWeeklyGddlStats(rec).weekDays }}/{{ gddlMaxWeekDays }} วัน · {{ getSpareWeeklyGddlStats(rec).weekHours }}/{{ gddlMaxWeekHours }} ชม.
+                  </td>
                   <td class="p-2.5 text-slate-700">{{ rec.positionText || '-' }}</td>
 
                   <!-- แสดงปกติ หรือ โหมดแก้ไข (Admin เท่านั้น) -->
