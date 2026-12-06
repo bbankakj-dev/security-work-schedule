@@ -1512,7 +1512,7 @@ createApp({
 
     // นับชั่วโมงและวันของสแปร์จากทุกกะในสัปดาห์เดียวกัน (จันทร์-อาทิตย์) รวมรายการข้ามรอบเงินเดือน
     function getSpareWeeklyGddlStats(person, excludeId = null, previousIdentity = null, includePerson = true) {
-      if (!person || !person.date) return { maxWeek: 0, maxWeekDays: 0, violationScore: 0, weekHours: 0, weekDays: 0, weekStart: '', weekEnd: '' };
+      if (!person || !person.date) return { maxWeek: 0, maxWeekDays: 0, maxConsecutiveDays: 0, violationScore: 0, weekViolations: {}, consecutiveViolations: {}, targetWeekHours: 0, targetWeekDays: 0, targetConsecutiveDays: 0, weekHours: 0, weekDays: 0, weekStart: '', weekEnd: '' };
       const records = spareArrivals.value.filter(a => String(a.id) !== String(excludeId)
         && (sparePersonMatches(a, person) || (previousIdentity && sparePersonMatches(a, previousIdentity))));
       if (includePerson) records.push(person);
@@ -1537,21 +1537,64 @@ createApp({
         weeks.set(weekKey, week);
       });
       let maxWeek = 0, maxWeekDays = 0, violationScore = 0;
-      weeks.forEach(week => {
+      const weekViolations = {};
+      weeks.forEach((week, weekStart) => {
         maxWeek = Math.max(maxWeek, week.hours);
         maxWeekDays = Math.max(maxWeekDays, week.days.size);
-        violationScore += Math.max(0, week.hours - GDDL_MAX_WEEK_HOURS) + (Math.max(0, week.days.size - GDDL_MAX_WEEK_DAYS) * 12);
+        const score = Math.max(0, week.hours - GDDL_MAX_WEEK_HOURS) + (Math.max(0, week.days.size - GDDL_MAX_WEEK_DAYS) * 12);
+        weekViolations[weekStart] = score;
+        violationScore += score;
+      });
+      const workedDates = new Set([...byShift.keys()].map(key => key.slice(0, 10)));
+      const sortedWorkedDates = [...workedDates].sort();
+      const consecutiveViolations = {};
+      let maxConsecutiveDays = 0, consecutiveDays = 0, previousDate = null;
+      sortedWorkedDates.forEach(dateString => {
+        const date = parseDate(dateString);
+        const isNextDay = previousDate && date.getTime() - previousDate.getTime() === 86400000;
+        consecutiveDays = isNextDay ? consecutiveDays + 1 : 1;
+        maxConsecutiveDays = Math.max(maxConsecutiveDays, consecutiveDays);
+        if (consecutiveDays >= 7) {
+          const windowStart = new Date(date);
+          windowStart.setDate(windowStart.getDate() - 6);
+          consecutiveViolations[fmtDate(windowStart)] = 1;
+        }
+        previousDate = date;
       });
       const recordDate = parseDate(person.date);
       recordDate.setDate(recordDate.getDate() - ((recordDate.getDay() + 6) % 7));
       const weekStart = fmtDate(recordDate);
       const weekEndDate = new Date(recordDate);
       weekEndDate.setDate(weekEndDate.getDate() + 6);
-      const currentWeek = weeks.get(weekStart) || { hours: 0, days: new Set() };
+      const targetWeek = weeks.get(weekStart) || { hours: 0, days: new Set() };
+      let targetConsecutiveDays = 0;
+      for (const date of [...workedDates].sort().reverse()) {
+        if (date > person.date) continue;
+        if (!targetConsecutiveDays) {
+          if (date !== person.date) break;
+          targetConsecutiveDays = 1;
+          continue;
+        }
+        const expected = parseDate(person.date);
+        expected.setDate(expected.getDate() - targetConsecutiveDays);
+        if (date !== fmtDate(expected)) break;
+        targetConsecutiveDays++;
+      }
+      // แสดงยอดสะสมถึงวันที่ของแถวนี้ เพื่อให้ 2 ธ.ค. เป็น 1/5, 3 ธ.ค. เป็น 2/5 ฯลฯ
+      let weekHours = 0;
+      const workedDatesToDate = new Set();
+      byShift.forEach((hours, key) => {
+        const dateString = key.slice(0, 10);
+        if (dateString >= weekStart && dateString <= person.date) {
+          weekHours += hours;
+          workedDatesToDate.add(dateString);
+        }
+      });
       return {
-        maxWeek, maxWeekDays, violationScore,
+        maxWeek, maxWeekDays, maxConsecutiveDays, violationScore, weekViolations, consecutiveViolations,
         weekStart, weekEnd: fmtDate(weekEndDate),
-        weekHours: currentWeek.hours, weekDays: currentWeek.days.size
+        targetWeekHours: targetWeek.hours, targetWeekDays: targetWeek.days.size, targetConsecutiveDays,
+        weekHours, weekDays: workedDatesToDate.size
       };
     }
 
@@ -1628,8 +1671,16 @@ createApp({
       const previousGddl = editRecord
         ? getSpareWeeklyGddlStats(editRecord)
         : getSpareWeeklyGddlStats(candidateRecord, null, null, false);
-      if (gddl.violationScore > previousGddl.violationScore) {
-        alert(`⚠️ บันทึกไม่ได้: ${name} จะทำงาน ${gddl.weekDays} วัน / ${gddl.weekHours} ชม. ในสัปดาห์ ${gddl.weekStart} ถึง ${gddl.weekEnd} (เกณฑ์ไม่เกิน ${GDDL_MAX_WEEK_DAYS} วัน และ ${GDDL_MAX_WEEK_HOURS} ชม.)`);
+      const beforeLimits = { ...Object.fromEntries(Object.entries(previousGddl.weekViolations || {}).map(([week, score]) => [`week:${week}`, score])), ...Object.fromEntries(Object.entries(previousGddl.consecutiveViolations || {}).map(([start, score]) => [`consecutive:${start}`, score])) };
+      const afterLimits = { ...Object.fromEntries(Object.entries(gddl.weekViolations || {}).map(([week, score]) => [`week:${week}`, score])), ...Object.fromEntries(Object.entries(gddl.consecutiveViolations || {}).map(([start, score]) => [`consecutive:${start}`, score])) };
+      const worsenedLimit = [...new Set([...Object.keys(beforeLimits), ...Object.keys(afterLimits)])]
+        .find(key => (afterLimits[key] || 0) > (beforeLimits[key] || 0));
+      if (worsenedLimit) {
+        if (worsenedLimit.startsWith('consecutive:')) {
+          alert(`⚠️ บันทึกไม่ได้: ${name} จะทำงานต่อเนื่องครบ 7 วัน (เริ่ม ${worsenedLimit.slice('consecutive:'.length)}) ซึ่งเกินเกณฑ์`);
+          return;
+        }
+        alert(`⚠️ บันทึกไม่ได้: ${name} จะทำงาน ${gddl.targetWeekDays} วัน / ${gddl.targetWeekHours} ชม. ในสัปดาห์ ${gddl.weekStart} ถึง ${gddl.weekEnd} (เกณฑ์ไม่เกิน ${GDDL_MAX_WEEK_DAYS} วัน และ ${GDDL_MAX_WEEK_HOURS} ชม.)`);
         return;
       }
       const taken = spareArrivals.value.find(a => a.id !== (editRecord && editRecord.id) && a.date === f.date && a.shift === f.shift && Number(a.positionNo) === posNo);
@@ -3005,9 +3056,9 @@ createApp({
       if (!isAdmin.value || !scheduleEditMode.value) return;
       if (!gddlBoundaryLoaded.value || !scheduleRowsReady.value) { alert('⏳ กำลังโหลดข้อมูลตารางเวรสำหรับตรวจ GDDL กรุณารอสักครู่'); return; }
       const violations = scheduleData.value.filter(g => !g.isSpare && !g.isReliefPool).map(g => ({ guard: g, stats: weeklyHoursStats(g) }))
-        .filter(x => x.stats.maxWeek > GDDL_MAX_WEEK_HOURS || x.stats.maxWeekDays > GDDL_MAX_WEEK_DAYS);
+        .filter(x => x.stats.maxWeek > GDDL_MAX_WEEK_HOURS || x.stats.maxWeekDays > GDDL_MAX_WEEK_DAYS || Object.keys(x.stats.consecutiveViolations || {}).length > 0);
       if (violations.length) {
-        alert('⚠️ บันทึกไม่ได้ เพราะมีตารางเกิน GDDL 5/2:\n' + violations.slice(0, 8).map(x => `${x.guard.name}: ${x.stats.maxWeekDays} วัน / ${x.stats.maxWeek} ชม.`).join('\n'));
+        alert('⚠️ บันทึกไม่ได้ เพราะมีตารางเกิน GDDL 5/2 หรือทำงานต่อเนื่องครบ 7 วัน:\n' + violations.slice(0, 8).map(x => `${x.guard.name}: ${x.stats.maxWeekDays} วัน / ${x.stats.maxWeek} ชม. / ติดกันสูงสุด ${x.stats.maxConsecutiveDays || 0} วัน`).join('\n'));
         return;
       }
       if (scheduleEditHasChanges() && !confirm('ยืนยันบันทึกการเปลี่ยนแปลงตารางเวรหรือไม่?')) return;
@@ -3027,9 +3078,9 @@ createApp({
       if (!scheduleEditHasChanges()) { resetScheduleEditState(); return true; }
       if (!gddlBoundaryLoaded.value || !scheduleRowsReady.value) { alert('⏳ กำลังโหลดข้อมูลตารางเวรสำหรับตรวจ GDDL กรุณารอสักครู่'); return false; }
       const violations = scheduleData.value.filter(g => !g.isSpare && !g.isReliefPool).map(g => ({ guard: g, stats: weeklyHoursStats(g) }))
-        .filter(x => x.stats.maxWeek > GDDL_MAX_WEEK_HOURS || x.stats.maxWeekDays > GDDL_MAX_WEEK_DAYS);
+        .filter(x => x.stats.maxWeek > GDDL_MAX_WEEK_HOURS || x.stats.maxWeekDays > GDDL_MAX_WEEK_DAYS || Object.keys(x.stats.consecutiveViolations || {}).length > 0);
       if (violations.length) {
-        alert('⚠️ ยังออกจากโหมดแก้ไขไม่ได้ เพราะมีตารางเกิน GDDL 5/2:\n' + violations.slice(0, 8).map(x => `${x.guard.name}: ${x.stats.maxWeekDays} วัน / ${x.stats.maxWeek} ชม.`).join('\n'));
+        alert('⚠️ ยังออกจากโหมดแก้ไขไม่ได้ เพราะมีตารางเกิน GDDL 5/2 หรือทำงานต่อเนื่องครบ 7 วัน:\n' + violations.slice(0, 8).map(x => `${x.guard.name}: ${x.stats.maxWeekDays} วัน / ${x.stats.maxWeek} ชม. / ติดกันสูงสุด ${x.stats.maxConsecutiveDays || 0} วัน`).join('\n'));
         return false;
       }
       if (!confirm('มีการแก้ไขตารางเวรที่ยังไม่บันทึก กดตกลงเพื่อบันทึกก่อนออกจากหน้านี้ หรือกดยกเลิกเพื่ออยู่หน้านี้')) return false;
@@ -3059,9 +3110,12 @@ createApp({
         const afterWeek = afterStats.weeks.find(w => w.weekStart === weekKey);
         const exceeds = afterWeek && (afterWeek.hours > GDDL_MAX_WEEK_HOURS || afterWeek.workDays > GDDL_MAX_WEEK_DAYS);
         const increased = !beforeWeek || afterWeek.hours > beforeWeek.hours || afterWeek.workDays > beforeWeek.workDays;
-        if (exceeds && increased) {
+        const createdConsecutiveViolation = Object.keys(afterStats.consecutiveViolations || {}).some(start => !(beforeStats.consecutiveViolations || {})[start]);
+        if ((exceeds && increased) || createdConsecutiveViolation) {
           guard.shifts[sIdx] = current;
-          alert(`⚠️ เปลี่ยนกะไม่ได้ เพราะจะทำให้ ${guard.name} ทำงาน ${afterWeek.workDays} วัน / ${afterWeek.hours} ชม. ในสัปดาห์นี้ เกินเกณฑ์ GDDL 5/2`);
+          alert(createdConsecutiveViolation
+            ? `⚠️ เปลี่ยนกะไม่ได้ เพราะจะทำให้ ${guard.name} ทำงานต่อเนื่องครบ 7 วัน ซึ่งเกินเกณฑ์`
+            : `⚠️ เปลี่ยนกะไม่ได้ เพราะจะทำให้ ${guard.name} ทำงาน ${afterWeek.workDays} วัน / ${afterWeek.hours} ชม. ในสัปดาห์นี้ เกินเกณฑ์ GDDL 5/2`);
           return;
         }
       }
@@ -3095,7 +3149,7 @@ createApp({
 
     // คิดสัปดาห์เต็ม จันทร์-อาทิตย์ แม้ช่วงนั้นจะข้ามรอบเงินเดือน
     function weeklyHoursStats(guard) {
-      if (!guard || !guard.shifts) return { total: 0, maxWeek: 0, maxWeekDays: 0, weeks: [] };
+      if (!guard || !guard.shifts) return { total: 0, maxWeek: 0, maxWeekDays: 0, maxConsecutiveDays: 0, consecutiveViolations: {}, weeks: [] };
       const days = currentCycleDays.value;
       const hrs = guard.shifts.map((_, idx) => shiftHours(guard.position, getEffectiveShift(guard, idx, days[idx]?.dateString)));
       const total = hrs.reduce((a, b) => a + b, 0);
@@ -3105,6 +3159,7 @@ createApp({
         monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
         weekStarts.set(fmtDate(monday), monday);
       });
+      const workedDates = new Set();
       const weeks = [...weekStarts.entries()].map(([weekStart, monday]) => {
         let hours = 0, workDays = 0;
         for (let i = 0; i < 7; i++) {
@@ -3119,14 +3174,28 @@ createApp({
           const shift = getEffectiveShift(row, idx, dateString);
           const shiftHour = shiftHours(row.position || guard.position, shift);
           hours += shiftHour;
-          if (shiftHour > 0) workDays++;
+          if (shiftHour > 0) { workDays++; workedDates.add(dateString); }
         }
         return { weekStart, hours, workDays };
+      });
+      const consecutiveViolations = {};
+      let maxConsecutiveDays = 0, consecutiveDays = 0, previousDate = null;
+      [...workedDates].sort().forEach(dateString => {
+        const date = parseDate(dateString);
+        consecutiveDays = previousDate && date.getTime() - previousDate.getTime() === 86400000 ? consecutiveDays + 1 : 1;
+        maxConsecutiveDays = Math.max(maxConsecutiveDays, consecutiveDays);
+        if (consecutiveDays >= 7) {
+          const windowStart = new Date(date);
+          windowStart.setDate(windowStart.getDate() - 6);
+          consecutiveViolations[fmtDate(windowStart)] = 1;
+        }
+        previousDate = date;
       });
       return {
         total,
         maxWeek: Math.max(0, ...weeks.map(w => w.hours)),
         maxWeekDays: Math.max(0, ...weeks.map(w => w.workDays)),
+        maxConsecutiveDays, consecutiveViolations,
         weeks
       };
     }
@@ -3142,7 +3211,7 @@ createApp({
     function checkGDDL(guard) {
       if (!guard || guard.isSpare || guard.isReliefPool || !gddlBoundaryLoaded.value || !scheduleRowsReady.value) return false;
       const stats = getScheduleGddlStats(guard);
-      return stats.maxWeek <= GDDL_MAX_WEEK_HOURS && stats.maxWeekDays <= GDDL_MAX_WEEK_DAYS;
+      return stats.maxWeek <= GDDL_MAX_WEEK_HOURS && stats.maxWeekDays <= GDDL_MAX_WEEK_DAYS && Object.keys(stats.consecutiveViolations || {}).length === 0;
     }
 
     function isWeekend(dateObj) {
@@ -3196,7 +3265,7 @@ createApp({
     const selectedGuardStats = computed(() => {
       if (!selectedGuard.value) return null;
       const st = weeklyHoursStats(selectedGuard.value);
-      return { total: st.total, maxWeek: st.maxWeek, maxWeekDays: st.maxWeekDays, ok: st.maxWeek <= GDDL_MAX_WEEK_HOURS && st.maxWeekDays <= GDDL_MAX_WEEK_DAYS };
+      return { total: st.total, maxWeek: st.maxWeek, maxWeekDays: st.maxWeekDays, maxConsecutiveDays: st.maxConsecutiveDays, ok: st.maxWeek <= GDDL_MAX_WEEK_HOURS && st.maxWeekDays <= GDDL_MAX_WEEK_DAYS && Object.keys(st.consecutiveViolations || {}).length === 0 };
     });
 
     function selectTab(tab) {

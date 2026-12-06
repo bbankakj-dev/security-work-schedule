@@ -722,10 +722,12 @@
                   <td class="p-2.5 text-center font-bold" :class="rec.shift === 'D' ? 'text-amber-600' : 'text-indigo-600'">{{ rec.shift === 'D' ? 'เช้า (D)' : 'ดึก (N)' }}</td>
                   <td class="p-2.5 text-center text-[10px] font-semibold whitespace-nowrap"
                       :title="'สัปดาห์ ' + getSpareWeeklyGddlStats(rec).weekStart + ' ถึง ' + getSpareWeeklyGddlStats(rec).weekEnd"
-                      :class="getSpareWeeklyGddlStats(rec).weekDays > gddlMaxWeekDays || getSpareWeeklyGddlStats(rec).weekHours > gddlMaxWeekHours ? 'text-red-700 bg-red-50' : (getSpareWeeklyGddlStats(rec).weekDays >= gddlMaxWeekDays || getSpareWeeklyGddlStats(rec).weekHours >= gddlMaxWeekHours ? 'text-amber-800 bg-amber-50' : 'text-emerald-700')">
-                    <span v-if="getSpareWeeklyGddlStats(rec).weekDays > gddlMaxWeekDays || getSpareWeeklyGddlStats(rec).weekHours > gddlMaxWeekHours">⚠️ เกิน</span>
+                      :class="getSpareWeeklyGddlStats(rec).weekDays > gddlMaxWeekDays || getSpareWeeklyGddlStats(rec).weekHours > gddlMaxWeekHours || getSpareWeeklyGddlStats(rec).targetConsecutiveDays >= 7 ? 'text-red-700 bg-red-50' : (getSpareWeeklyGddlStats(rec).weekDays >= gddlMaxWeekDays || getSpareWeeklyGddlStats(rec).weekHours >= gddlMaxWeekHours || getSpareWeeklyGddlStats(rec).targetConsecutiveDays >= 6 ? 'text-amber-800 bg-amber-50' : 'text-emerald-700')">
+                    <span v-if="getSpareWeeklyGddlStats(rec).weekDays > gddlMaxWeekDays || getSpareWeeklyGddlStats(rec).weekHours > gddlMaxWeekHours || getSpareWeeklyGddlStats(rec).targetConsecutiveDays >= 7">⚠️ เกิน</span>
                     <span v-else-if="getSpareWeeklyGddlStats(rec).weekDays >= gddlMaxWeekDays || getSpareWeeklyGddlStats(rec).weekHours >= gddlMaxWeekHours">✓ ครบโควตา · </span>
                     {{ getSpareWeeklyGddlStats(rec).weekDays }}/{{ gddlMaxWeekDays }} วัน · {{ getSpareWeeklyGddlStats(rec).weekHours }}/{{ gddlMaxWeekHours }} ชม.
+                    <span v-if="getSpareWeeklyGddlStats(rec).targetConsecutiveDays >= 7"> · ⚠️ ติดกัน 7 วัน</span>
+                    <span v-else-if="getSpareWeeklyGddlStats(rec).targetConsecutiveDays >= 6"> · ติดกัน {{ getSpareWeeklyGddlStats(rec).targetConsecutiveDays }} วัน</span>
                   </td>
                   <td class="p-2.5 text-slate-700">{{ rec.positionText || '-' }}</td>
 
@@ -1207,13 +1209,13 @@
           <div class="rounded-xl p-3 text-center border"
                :class="!gddlBoundaryLoaded || !scheduleRowsReady ? 'bg-slate-50 border-slate-200' : (selectedGuardStats.ok ? 'bg-emerald-50 border-emerald-200' : 'bg-red-50 border-red-200')">
             <span class="text-xs font-semibold block" :class="!gddlBoundaryLoaded || !scheduleRowsReady ? 'text-slate-700' : (selectedGuardStats.ok ? 'text-emerald-800' : 'text-red-800')">
-              🛡️ ตรวจมาตรฐาน GDDL (ไม่เกิน {{ gddlMaxWeekHours }} ชม./สัปดาห์)
+              🛡️ ตรวจมาตรฐาน GDDL (ไม่เกิน 5 วัน / {{ gddlMaxWeekHours }} ชม. ต่อ จ.-อา. และห้ามทำงานติดกัน 7 วัน)
             </span>
             <span class="text-2xl font-bold mt-0.5 block" :class="selectedGuardStats.ok ? 'text-emerald-900' : 'text-red-900'">
               {{ !gddlBoundaryLoaded || !scheduleRowsReady ? '⏳ กำลังตรวจ' : (selectedGuardStats.ok ? '✓ ผ่าน' : '⚠️ เกิน') }}
             </span>
             <span class="text-[10px]" :class="selectedGuardStats.ok ? 'text-emerald-700' : 'text-red-700'">
-              สัปดาห์ที่ทำงานมากที่สุด (จ.-อา.): {{ selectedGuardStats.maxWeekDays }} วัน / {{ selectedGuardStats.maxWeek }} ชม.
+              สัปดาห์ที่ทำงานมากที่สุด (จ.-อา.): {{ selectedGuardStats.maxWeekDays }} วัน / {{ selectedGuardStats.maxWeek }} ชม. · ทำงานติดกันสูงสุด {{ selectedGuardStats.maxConsecutiveDays }} วัน
             </span>
           </div>
         </div>
