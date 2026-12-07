@@ -2198,7 +2198,7 @@ createApp({
 
       // รวมคนที่เข้าเวรแต่ไม่ถูกวางลง slot ใดเลย (เช่น กลุ่มตำแหน่งที่ปิดตามวัน)
       rows.forEach(r => {
-        const shiftValue = (r.shifts && dayIdx >= 0 && dayIdx < r.shifts.length) ? getEffectiveShift(r, dayIdx, dateString) : null;
+        const shiftValue = (r.shifts && dayIdx >= 0 && dayIdx < r.shifts.length) ? getEffectiveShift(r, dayIdx, dateString, ignoreDailyReduction) : null;
         const recordedLeaveShift = leaveShiftIndex.value[`${r.no}|${dateString}`];
         const isLeave = !r.isSpare && (recordedLeaveShift === shiftType || (shiftValue === 'L' && leaveShiftOf(r, date, dateString) === shiftType));
         const isWorking = !r.isSpare && (shiftType === 'N' ? shiftValue === 'N' : (shiftValue === 'D' || shiftValue === 'PH')) && !isLeave;
