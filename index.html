@@ -363,7 +363,8 @@
                   <th class="py-1.5 px-1.5 font-semibold text-center bg-slate-800 border-b border-slate-700">D</th>
                   <th class="py-1.5 px-1.5 font-semibold text-center bg-slate-800 border-b border-slate-700">N</th>
                   <th class="py-1.5 px-1.5 font-semibold text-center bg-slate-800 border-b border-slate-700">รวมวัน</th>
-                  <th class="py-1.5 px-1.5 font-semibold text-center bg-slate-800 border-b border-slate-700">หยุด</th>
+                  <th class="py-1.5 px-1.5 font-semibold text-center bg-slate-800 border-b border-slate-700">H</th>
+                  <th class="py-1.5 px-1.5 font-semibold text-center bg-rose-900 border-b border-slate-700">ลดจุด (R)</th>
                   <th class="py-1.5 px-1.5 font-semibold text-center bg-slate-800 border-b border-slate-700">Audit</th>
                 </tr>
               </thead>
@@ -433,6 +434,7 @@
                       :class="selectedGuardId === guard.id ? 'bg-amber-100 text-slate-950 font-black' : 'text-slate-800 bg-slate-50'">{{ countShifts(guard, 'D') + countShifts(guard, 'N') + countShifts(guard, 'PH') }}</td>
                   <td class="py-1 px-1.5 text-center font-bold"
                       :class="selectedGuardId === guard.id ? 'bg-amber-100 text-slate-700 font-bold' : 'text-slate-500 bg-slate-50'">{{ countShifts(guard, 'H') }}</td>
+                  <td class="py-1 px-1.5 text-center font-bold text-rose-800 bg-rose-50">{{ countShifts(guard, 'R') }}</td>
                   <td class="py-1 px-1.5 text-center"
                       :class="selectedGuardId === guard.id ? 'bg-amber-100' : ''">
                     <span v-if="!guard.isSpare && !guard.isReliefPool" class="px-1.5 py-0.5 rounded text-[10px] font-bold"
@@ -465,7 +467,7 @@
                       {{ getDailyGapLabel(dIdx, 'D') }} {{ getDailySpareGap(dIdx, day.date, 'D') }}
                     </div>
                   </td>
-                  <td colspan="5" class="py-1 text-center text-slate-500 font-normal text-[10px]">-</td>
+                  <td colspan="6" class="py-1 text-center text-slate-500 font-normal text-[10px]">-</td>
                 </tr>
                 <!-- Night Shift Combined Row -->
                 <tr class="bg-slate-950">
@@ -485,7 +487,7 @@
                       {{ getDailyGapLabel(dIdx, 'N') }} {{ getDailySpareGap(dIdx, day.date, 'N') }}
                     </div>
                   </td>
-                  <td colspan="5" class="py-1 text-center text-slate-500 font-normal text-[10px]">-</td>
+                  <td colspan="6" class="py-1 text-center text-slate-500 font-normal text-[10px]">-</td>
                 </tr>
               </tfoot>
             </table>
@@ -806,7 +808,7 @@
             <p class="text-xs text-slate-600 mt-1">
               ช่วงวันที่: <b>{{ schedStartDate }}</b> ถึง <b>{{ schedEndDate }}</b> (รวม {{ schedPrint.days.length }} วัน) | มาตรฐาน GDDL 5/2
             </p>
-            <p class="text-[10px] text-slate-500 mt-0.5">D = กะเช้า · N = กะดึก · H = วันหยุด · PH = นักขัตฤกษ์ · L = ลา</p>
+            <p class="text-[10px] text-slate-500 mt-0.5">D = กะเช้า · N = กะดึก · H = วันหยุด · R = ลดจุด (ไม่นับเป็นวันทำงาน/วันหยุดปกติ) · PH = นักขัตฤกษ์ · L = ลา</p>
           </div>
 
           <div>
@@ -827,6 +829,7 @@
                     <th class="p-1 border border-slate-300">D</th>
                     <th class="p-1 border border-slate-300">N</th>
                     <th class="p-1 border border-slate-300">H</th>
+                    <th class="p-1 border border-slate-300 text-rose-800">R</th>
                     <th class="p-1 border border-slate-300">รวมวัน</th>
                   </tr>
                 </thead>
@@ -840,6 +843,7 @@
                     <td class="p-0.5 border border-slate-300 font-bold">{{ r.d }}</td>
                     <td class="p-0.5 border border-slate-300 font-bold">{{ r.n }}</td>
                     <td class="p-0.5 border border-slate-300">{{ r.h }}</td>
+                    <td class="p-0.5 border border-slate-300 text-rose-800">{{ r.r }}</td>
                     <td class="p-0.5 border border-slate-300 font-bold">{{ r.workDays }}</td>
                   </tr>
                 </tbody>
@@ -848,18 +852,18 @@
                     <tr :class="blk.bg">
                       <td colspan="4" class="p-0.5 border border-slate-300 text-right pr-2">{{ blk.label }}: ขอสแปร์</td>
                       <td v-for="(st, i) in schedPrint.stats" :key="blk.k + 'q' + i" class="p-0.5 border border-slate-300">{{ st ? st[blk.k].requested : '' }}</td>
-                      <td colspan="4" class="border border-slate-300"></td>
+                      <td colspan="5" class="border border-slate-300"></td>
                     </tr>
                     <tr :class="blk.bg">
                       <td colspan="4" class="p-0.5 border border-slate-300 text-right pr-2">{{ blk.label }}: สแปร์ที่มา</td>
                       <td v-for="(st, i) in schedPrint.stats" :key="blk.k + 'a' + i" class="p-0.5 border border-slate-300">{{ st ? st[blk.k].arrived : '' }}</td>
-                      <td colspan="4" class="border border-slate-300"></td>
+                      <td colspan="5" class="border border-slate-300"></td>
                     </tr>
                     <tr :class="blk.bg">
                       <td colspan="4" class="p-0.5 border border-slate-300 text-right pr-2">{{ blk.label }}: สถานะ</td>
                       <td v-for="(st, i) in schedPrint.stats" :key="blk.k + 's' + i" class="p-0.5 border border-slate-300 text-[8px]"
                           :class="st ? spareStatusClass(st[blk.k]) : ''">{{ st && st[blk.k].status !== 'none' ? (st[blk.k].status === 'ok' ? '✓' : (st[blk.k].status === 'short' ? 'ขาด ' + st[blk.k].missing : (st[blk.k].missing === 0 ? 'รอกะจบ' : 'รอ ' + st[blk.k].missing))) : '' }}</td>
-                      <td colspan="4" class="border border-slate-300"></td>
+                      <td colspan="5" class="border border-slate-300"></td>
                     </tr>
                   </template>
                 </tfoot>
@@ -1173,7 +1177,7 @@
         </div>
 
         <!-- Personal Summary Cards -->
-        <div v-if="selectedGuard" class="grid grid-cols-2 sm:grid-cols-5 gap-3">
+        <div v-if="selectedGuard" class="grid grid-cols-2 sm:grid-cols-6 gap-3">
           <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 text-center">
             <span class="text-xs text-amber-800 font-semibold block">☀️ กะเช้า (Day)</span>
             <span class="text-2xl font-bold text-amber-950 mt-0.5 block">{{ countShifts(selectedGuard, 'D') }} วัน</span>
@@ -1188,6 +1192,11 @@
             <span class="text-xs text-slate-600 font-semibold block">🏖️ วันหยุดประจำสัปดาห์ (H)</span>
             <span class="text-2xl font-bold text-slate-800 mt-0.5 block">{{ countShifts(selectedGuard, 'H') }} วัน</span>
             <span class="text-[10px] text-slate-500">ตามมาตรฐาน GDDL 5/2</span>
+          </div>
+          <div class="bg-rose-50 border border-rose-200 rounded-xl p-3 text-center">
+            <span class="text-xs text-rose-800 font-semibold block">⏬ ลดจุด (R)</span>
+            <span class="text-2xl font-bold text-rose-950 mt-0.5 block">{{ countShifts(selectedGuard, 'R') }} วัน</span>
+            <span class="text-[10px] text-rose-700">ไม่นับเป็น H, L หรือวันทำงาน</span>
           </div>
           <div class="bg-purple-50 border border-purple-200 rounded-xl p-3 text-center">
             <span class="text-xs text-purple-800 font-semibold block">🎉 วันนักขัตฤกษ์ (PH)</span>
@@ -1207,7 +1216,7 @@
           <div class="bg-white border border-slate-200 rounded-xl p-3 text-center">
             <span class="text-xs text-slate-600 font-semibold block">⏱️ ชั่วโมงทำงานรวมในรอบ</span>
             <span class="text-2xl font-bold text-slate-900 mt-0.5 block">{{ selectedGuardStats.total }} ชม.</span>
-            <span class="text-[10px] text-slate-500">รวมกะ D, N และ PH (ไม่นับวันลา L)</span>
+            <span class="text-[10px] text-slate-500">รวมกะ D, N และ PH (ไม่นับ H, L และ R)</span>
           </div>
           <div class="rounded-xl p-3 text-center border"
                :class="!gddlBoundaryLoaded || !scheduleRowsReady ? 'bg-slate-50 border-slate-200' : (selectedGuardStats.ok ? 'bg-emerald-50 border-emerald-200' : 'bg-red-50 border-red-200')">
@@ -1282,6 +1291,7 @@
                   <th class="p-1.5 border-r border-slate-300 text-center">กะเช้า (D)</th>
                   <th class="p-1.5 border-r border-slate-300 text-center">กะดึก (N)</th>
                   <th class="p-1.5 border-r border-slate-300 text-center">วันหยุด (H)</th>
+                  <th class="p-1.5 border-r border-slate-300 text-center">ลดจุด (R)</th>
                   <th class="p-1.5 border-r border-slate-300 text-center">นักขัตฤกษ์ (PH)</th>
                   <th class="p-1.5 border-r border-slate-300 text-center font-bold">รวมวันทำงาน</th>
                   <th class="p-1.5 text-center font-bold">รวมชั่วโมง (Hrs)</th>
@@ -1296,6 +1306,7 @@
                   <td class="p-1 border-r border-slate-200 text-center">{{ g.dayShifts }}</td>
                   <td class="p-1 border-r border-slate-200 text-center">{{ g.nightShifts }}</td>
                   <td class="p-1 border-r border-slate-200 text-center">{{ g.offDays }}</td>
+                  <td class="p-1 border-r border-slate-200 text-center text-rose-800">{{ g.reducedDays }}</td>
                   <td class="p-1 border-r border-slate-200 text-center">{{ g.phDays }}</td>
                   <td class="p-1 border-r border-slate-200 text-center font-bold">{{ g.totalWorkDays }}</td>
                   <td class="p-1 text-center font-bold font-mono">{{ g.totalHours }} ชม.</td>
@@ -2196,7 +2207,7 @@
         <div class="flex items-start justify-between gap-3 mb-3">
           <div>
             <h3 class="font-bold text-slate-900 text-base">⏬ ลดจุดปฏิบัติงานรายวัน</h3>
-            <p class="text-xs text-slate-600 mt-1">เลือกจุดที่งดปฏิบัติงานในวันที่กำหนด จุดที่เลือกจะไม่แสดงเป็นจุดว่าง ไม่ต้องขอสแปร์ และไม่เปลี่ยนกะของคนประจำในตารางหลัก</p>
+            <p class="text-xs text-slate-600 mt-1">เลือกจุดที่งดปฏิบัติงานในวันที่กำหนด ระบบจะแสดง R (ลดจุด) ให้คนประจำที่ถูกจัดลงจุดนั้น จุดที่เลือกจะไม่แสดงเป็นจุดว่างและไม่ต้องขอสแปร์ โดยไม่ใช้ H หรือ L</p>
           </div>
           <span class="text-[10px] bg-rose-100 text-rose-800 rounded px-2 py-1 font-bold whitespace-nowrap">เฉพาะ Admin</span>
         </div>

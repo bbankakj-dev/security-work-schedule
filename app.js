@@ -575,7 +575,20 @@ createApp({
     }
 
     function getDailyReductionCodes(dateString, shiftType) {
-      return dailyReductions.value[dailyReductionKey(dateString, shiftType)] || [];
+      const record = dailyReductions.value[dailyReductionKey(dateString, shiftType)];
+      const codes = Array.isArray(record) ? record : (record && Array.isArray(record.codes) ? record.codes : []);
+      return [...new Set(codes)];
+    }
+
+    function getDailyReductionStaffNo(dateString, shiftType, code) {
+      const record = dailyReductions.value[dailyReductionKey(dateString, shiftType)];
+      const no = record && !Array.isArray(record) && record.staffByCode ? Number(record.staffByCode[code]) : 0;
+      return no > 0 ? no : null;
+    }
+
+    function getReducedPostCodeForStaff(dateString, shiftType, guardNo) {
+      return getDailyReductionCodes(dateString, shiftType)
+        .find(code => getDailyReductionStaffNo(dateString, shiftType, code) === Number(guardNo)) || null;
     }
 
     async function saveDailyReductions() {
@@ -628,22 +641,61 @@ createApp({
       if (!dailyReductionsReady.value) { alert('⏳ กำลังโหลดข้อมูลการลดจุด กรุณารอสักครู่'); return; }
       const date = dailyReductionForm.value.date;
       if (!date || isNaN(parseDate(date).getTime())) { alert('⚠️ กรุณาเลือกวันที่'); return; }
+      const parsedDate = parseDate(date);
+      if (!await loadCyclesForDays([{ date: parsedDate }])) { alert('⚠️ โหลดตารางของวันที่เลือกไม่สำเร็จ กรุณาลองใหม่'); return; }
+      const recordCycleId = cycleIdForDate(parsedDate);
+      if (CLOUD_ENABLED && recordCycleId === currentCycle.value.id && !scheduleRowsReady.value) { alert('⏳ กำลังโหลดตารางเวรของวันที่เลือก กรุณารอสักครู่'); return; }
+      const ctx = getCycleContext(recordCycleId);
+      if (!ctx) { alert('⚠️ ไม่พบตารางเวรของวันที่เลือก'); return; }
+      const dayIdx = utcDayNum(parsedDate.getFullYear(), parsedDate.getMonth(), parsedDate.getDate()) - ctx.startDayNum;
       const next = { ...dailyReductions.value };
       const normalized = {};
+      const reducedWorkers = { D: [], N: [] };
+      const occupiedReductionConflicts = [];
       ['D', 'N'].forEach(shift => {
         const allowed = new Set(getDailyReductionOptions(date, shift).map(option => option.code));
         const codes = [...new Set(dailyReductionForm.value[shift] || [])].filter(code => allowed.has(code));
         normalized[shift] = codes;
         const key = dailyReductionKey(date, shift);
-        if (codes.length) next[key] = codes;
-        else delete next[key];
+        const previousRecord = next[key];
+        const previousCodes = Array.isArray(previousRecord) ? previousRecord : (previousRecord && previousRecord.codes) || [];
+        const staffByCode = { ...((previousRecord && !Array.isArray(previousRecord) && previousRecord.staffByCode) || {}) };
+        Object.keys(staffByCode).forEach(code => { if (!codes.includes(code)) delete staffByCode[code]; });
+        if (codes.length) {
+          const board = buildDayShiftBoard(parsedDate, date, shift, ctx.rows, dayIdx);
+          const baseBoard = buildDayShiftBoard(parsedDate, date, shift, ctx.rows, dayIdx, null, []);
+          codes.forEach(code => {
+            if (previousCodes.includes(code) && staffByCode[code]) return;
+            if (!previousCodes.includes(code)) {
+              const occupied = board.slots.find(item => item.dailywork === code);
+              if (occupied && (occupied.kind === 'spare_in' || occupied.kind === 'swapped_in')) {
+                occupiedReductionConflicts.push(`${shift} ${code} มี${occupied.kind === 'spare_in' ? 'สแปร์' : 'การสลับจุด'}ลงอยู่แล้ว`);
+                return;
+              }
+            }
+            const slot = (board.slots.find(item => item.dailywork === code && item.kind === 'regular'))
+              || baseBoard.slots.find(item => item.dailywork === code && item.kind === 'regular');
+            if (slot) staffByCode[code] = Number(slot.no);
+          });
+          next[key] = { codes, staffByCode };
+          reducedWorkers[shift] = codes.map(code => {
+            const no = Number(staffByCode[code]);
+            const worker = ctx.rows.find(row => Number(row.no) === no);
+            return worker ? { code, name: worker.name } : null;
+          }).filter(Boolean);
+        } else delete next[key];
       });
+      if (occupiedReductionConflicts.length) {
+        alert(`⚠️ ลดจุดไม่ได้ เพราะมีรายการลงปฏิบัติงานอยู่แล้ว:\n${occupiedReductionConflicts.join('\n')}\nกรุณายกเลิกรายการสแปร์/สลับจุดก่อน แล้วจึงลดจุด`);
+        return;
+      }
       const summary = ['D', 'N'].map(shift => {
         const base = getFixedSlotGroups(parseDate(date), shift).reduce((sum, group) => sum + group.count, 0);
         const count = base - normalized[shift].length;
         return `${shift === 'D' ? 'เช้า' : 'ดึก'} ${count} จุด${normalized[shift].length ? ` (ลด ${normalized[shift].length})` : ''}`;
       }).join(' · ');
-      if (!confirm(`ยืนยันลดจุดตามวันที่ ${date} หรือไม่?\n${summary}\n\nจุดที่เลือกจะไม่ถูกนับเป็นตำแหน่งขาดและไม่ต้องขอสแปร์`)) return;
+      const marked = ['D', 'N'].flatMap(shift => reducedWorkers[shift].map(worker => `${worker.name} → R (${worker.code})`));
+      if (!confirm(`ยืนยันลดจุดตามวันที่ ${date} หรือไม่?\n${summary}${marked.length ? `\nปรับสถานะพนักงาน:\n${marked.join('\n')}` : ''}\n\nจุดที่เลือกจะไม่ถูกนับเป็นตำแหน่งขาดและไม่ต้องขอสแปร์`)) return;
       const previous = dailyReductions.value;
       dailyReductions.value = next;
       if (!await saveDailyReductions()) {
@@ -1331,6 +1383,10 @@ createApp({
         alert(`⚠️ วันที่ ${f.date} เป็นวันหยุด (H) ของ ${f.guardName} อยู่แล้ว`);
         return;
       }
+      if (prevShift === 'R') {
+        alert(`⚠️ วันที่ ${f.date} ของ ${f.guardName} ถูกกำหนดเป็น R (ลดจุด) อยู่แล้ว ไม่ต้องบันทึกเป็นวันลา`);
+        return;
+      }
       const sameLeaveDate = !!editRecord && f.date === editRecord.date;
       if (prevShift === 'L' && !sameLeaveDate) {
         alert(`⚠️ วันที่ ${f.date} มีบันทึกลาของ ${f.guardName} อยู่แล้ว`);
@@ -1867,7 +1923,10 @@ createApp({
     function getEffectiveShift(row, dayIdx, dateString) {
       if (!row || !Array.isArray(row.shifts)) return null;
       if (!row.isSpare && leaveShiftIndex.value[`${row.no}|${dateString}`]) return 'L';
-      return row.shifts[dayIdx] ?? null;
+      const scheduledShift = row.shifts[dayIdx] ?? null;
+      const reducedShift = (scheduledShift === 'D' || scheduledShift === 'PH') ? 'D' : (scheduledShift === 'N' ? 'N' : null);
+      if (!row.isSpare && reducedShift && getReducedPostCodeForStaff(dateString, reducedShift, row.no)) return 'R';
+      return scheduledShift;
     }
 
     function shiftEndMs(dateString, type) {
@@ -2003,7 +2062,7 @@ createApp({
 
     // สร้างบอร์ดตำแหน่งคงที่ของ 1 วัน/กะ: จับคู่คนประจำ, สลับจุด, และสแปร์ ลงในช่องที่ Fix ไว้
     // คืน: { slots, openSlots, occupiedNos, excessWorkers }
-    function buildDayShiftBoard(date, dateString, shiftType, rows, dayIdx, excludeSpareId = null) {
+    function buildDayShiftBoard(date, dateString, shiftType, rows, dayIdx, excludeSpareId = null, reductionOverride = null) {
       const resolved = resolveDayShiftSwaps(dateString, shiftType);
       const arrs = (arrivalsIndex.value[`${dateString}|${shiftType}`] || []).filter(a => String(a.id) !== String(excludeSpareId));
       const spareByPosNo = new Map();
@@ -2018,15 +2077,15 @@ createApp({
       const occupiedNos = new Set();
       const excessWorkers = [];
 
-      const reductions = new Set(getDailyReductionCodes(dateString, shiftType));
+      const reductions = new Set(reductionOverride || getDailyReductionCodes(dateString, shiftType));
       const groups = getFixedSlotGroups(date, shiftType).map(group => {
         const slotCodes = (DAILYWORK_CODES[shiftType][group.key] || []).slice(0, group.count).filter(code => !reductions.has(code));
         return { ...group, count: slotCodes.length, slotCodes };
       });
       groups.forEach(g => {
         if (g.count <= 0) return;
-        const cands = rows.filter(r => g.match(r)).map(r => {
-          const s = (r.shifts && dayIdx >= 0 && dayIdx < r.shifts.length) ? r.shifts[dayIdx] : null;
+        const cands = rows.filter(r => g.match(r) && getEffectiveShift(r, dayIdx, dateString) !== 'R').map(r => {
+          const s = (r.shifts && dayIdx >= 0 && dayIdx < r.shifts.length) ? getEffectiveShift(r, dayIdx, dateString) : null;
           const swIn = resolved.movedInByTarget.get(r.no) || null;
           const spIn = spareByPosNo.get(r.no) || null;
           const isMovedOut = resolved.movedOut.has(r.no);
@@ -2118,7 +2177,7 @@ createApp({
 
       // รวมคนที่เข้าเวรแต่ไม่ถูกวางลง slot ใดเลย (เช่น กลุ่มตำแหน่งที่ปิดตามวัน)
       rows.forEach(r => {
-        const shiftValue = (r.shifts && dayIdx >= 0 && dayIdx < r.shifts.length) ? r.shifts[dayIdx] : null;
+        const shiftValue = (r.shifts && dayIdx >= 0 && dayIdx < r.shifts.length) ? getEffectiveShift(r, dayIdx, dateString) : null;
         const recordedLeaveShift = leaveShiftIndex.value[`${r.no}|${dateString}`];
         const isLeave = !r.isSpare && (recordedLeaveShift === shiftType || (shiftValue === 'L' && leaveShiftOf(r, date, dateString) === shiftType));
         const isWorking = !r.isSpare && (shiftType === 'N' ? shiftValue === 'N' : (shiftValue === 'D' || shiftValue === 'PH')) && !isLeave;
@@ -2269,6 +2328,7 @@ createApp({
         let dayShifts = 0;
         let nightShifts = 0;
         let offDays = 0;
+        let reducedDays = 0;
         let phDays = 0;
         let totalHours = 0;
 
@@ -2284,6 +2344,7 @@ createApp({
           if (shift === 'D') dayShifts++;
           else if (shift === 'N') nightShifts++;
           else if (shift === 'H') offDays++;
+          else if (shift === 'R') reducedDays++;
           else if (shift === 'PH') phDays++;
           totalHours += shiftHours(guard.position, shift);
         });
@@ -2298,6 +2359,7 @@ createApp({
           dayShifts,
           nightShifts,
           offDays,
+          reducedDays,
           phDays,
           totalWorkDays: dayShifts + nightShifts + phDays,
           totalHours
@@ -2382,7 +2444,7 @@ createApp({
         const d = cnt('D'), n = cnt('N'), ph = cnt('PH');
         return {
           no: g.no, position: g.position, code: g.code, name: g.name, isSpare: g.isSpare, isReliefPool: g.isReliefPool,
-          shifts, d, n, ph, h: cnt('H'), l: cnt('L'), workDays: d + n + ph
+          shifts, d, n, ph, h: cnt('H'), r: cnt('R'), l: cnt('L'), workDays: d + n + ph
         };
       });
 
@@ -2415,8 +2477,8 @@ createApp({
       const { days, rows, stats } = schedPrint.value;
       const lines = [];
       lines.push([`ตารางเวรรวม ${schedStartDate.value} ถึง ${schedEndDate.value}`]);
-      lines.push(['No.', 'ตำแหน่ง', 'รหัส', 'ชื่อ-สกุล', ...days.map(d => `${d.dayNumber}/${d.monthNumber} ${d.dayName}`), 'D', 'N', 'PH', 'หยุด (H)', 'ลา (L)', 'รวมวันทำงาน']);
-      rows.forEach(r => lines.push([r.no, r.position, r.code || '-', r.name, ...r.shifts, r.d, r.n, r.ph, r.h, r.l, r.workDays]));
+      lines.push(['No.', 'ตำแหน่ง', 'รหัส', 'ชื่อ-สกุล', ...days.map(d => `${d.dayNumber}/${d.monthNumber} ${d.dayName}`), 'D', 'N', 'PH', 'หยุด (H)', 'ลดจุด (R)', 'ลา (L)', 'รวมวันทำงาน']);
+      rows.forEach(r => lines.push([r.no, r.position, r.code || '-', r.name, ...r.shifts, r.d, r.n, r.ph, r.h, r.r, r.l, r.workDays]));
       lines.push([]);
       [['D', 'กะเช้า'], ['N', 'กะดึก']].forEach(([k, label]) => {
         lines.push(['', '', '', `${label}: ขอสแปร์`, ...stats.map(s => (s ? s[k].requested : ''))]);
@@ -2624,7 +2686,7 @@ createApp({
     }
 
     // ตัวเลือกสำหรับฟอร์มสลับจุด:
-    //   - workingGuards: คนประจำที่มาทำงานในวัน/กะนั้นอยู่แล้ว (ไม่หยุด H, ไม่ลา L, ไม่ใช่จุดว่าง)
+    //   - workingGuards: คนประจำที่มาทำงานในวัน/กะนั้นอยู่แล้ว (ไม่หยุด H, ไม่ลา L, ไม่ถูกลดจุด R, ไม่ใช่จุดว่าง)
     //   - neededTargets: ตำแหน่งที่ Fix ไว้และยังว่างอยู่ (ห้ามเลือกจุดที่มีคนประจำ/สลับจุด/สแปร์ลงแล้ว)
     const swapOptions = computed(() => {
       const f = swapForm.value;
@@ -2884,9 +2946,9 @@ createApp({
 
     // สรุปค่าแรงรายบุคคลในรอบที่กำลังเลือกอยู่ (เฉพาะ Admin)
     // กฎวันนักขัตฤกษ์ (PH):
-    //  - ทุกคนได้ค่า PH 400 บ./วัน ไม่ว่าจะมาทำงานหรือไม่ (shift = PH หรือ H ในวัน PH)
+    //  - ทุกคนได้ค่า PH 400 บ./วัน ไม่ว่าจะมาทำงานหรือไม่ (shift = PH หรือ H/L/R ในวัน PH)
     //  - คนที่มาทำงาน (shift = PH): ได้ OT 2.5x (500 บ.) เพิ่ม แต่ไม่ได้ OT 1.25x
-    //  - คนที่ไม่มาทำงาน (shift = H/L/ว่าง ในวัน PH): ได้แค่ค่า PH 400 บ. ไม่ได้ OT ใดๆ
+    //  - คนที่ไม่มาทำงาน (shift = H/L/R/ว่าง ในวัน PH): ได้แค่ค่า PH 400 บ. ไม่ได้ OT ใดๆ
     const wageSummaries = computed(() => {
       if (!isAdmin.value) return [];
       const cfg = wageConfig.value;
@@ -2900,6 +2962,7 @@ createApp({
           let phDaysWorked = 0;    // มาทำงานวัน PH (ได้ทั้ง 400 + OT 2.5x)
           let phDaysOff = 0;       // ไม่มาทำงานวัน PH (ได้แค่ 400)
           let offDays = 0;
+          let reducedDays = 0;
           let leaveDays = 0;
           let swappedDays = 0;
           let totalBase = 0;
@@ -2915,20 +2978,21 @@ createApp({
             const s = getEffectiveShift(guard, dIdx, day.dateString);
             const isPH = day.isHoliday || false; // วันนักขัตฤกษ์จริง
 
-            // กรณีวันนักขัตฤกษ์ที่ไม่ได้มาทำงาน (H หรือ L แต่วันนั้นเป็น PH)
-            if (isPH && (s === 'H' || s === 'L')) {
+            // กรณีวันนักขัตฤกษ์ที่ไม่ได้มาทำงาน (H / L / R แต่วันนั้นเป็น PH)
+            if (isPH && (s === 'H' || s === 'L' || s === 'R')) {
               // ได้ค่า PH 400 บ. แต่ไม่มี OT ใดๆ ไม่มีค่าตำแหน่ง
               const dayHolBase = Number(cfg.holidayWage || 0);
               totalHolidayBase += dayHolBase;
               phDaysOff++;
               if (s === 'L') leaveDays++;
+              if (s === 'R') reducedDays++;
               dailyDetails.push({
                 dateString: day.dateString,
                 dayName: day.dayName,
-                shift: s === 'L' ? 'L(PH)' : 'H(PH)',
+                shift: s === 'L' ? 'L(PH)' : (s === 'R' ? 'R(PH)' : 'H(PH)'),
                 isSwapped: false,
                 fromPos: guard.position,
-                effectivePos: '— ไม่ได้มาทำงาน —',
+                effectivePos: s === 'R' ? '— ลดจุด —' : '— ไม่ได้มาทำงาน —',
                 dayBase: 0,
                 dayOt125: 0,
                 dayHolBase: dayHolBase,
@@ -2942,6 +3006,15 @@ createApp({
 
             if (s === 'H') { offDays++; return; }
             if (s === 'L') { leaveDays++; return; }
+            if (s === 'R') {
+              reducedDays++;
+              dailyDetails.push({
+                dateString: day.dateString, dayName: day.dayName, shift: 'R', isSwapped: false,
+                fromPos: guard.position, effectivePos: '— ลดจุด —', dayBase: 0, dayOt125: 0,
+                dayHolBase: 0, dayOt250: 0, posRate: 0, dayTotal: 0
+              });
+              return;
+            }
             if (s !== 'D' && s !== 'N' && s !== 'PH') return;
 
             const shiftForSwap = s === 'N' ? 'N' : 'D';
@@ -3020,6 +3093,7 @@ createApp({
             phDaysOff,
             workDays,
             offDays,
+            reducedDays,
             leaveDays: totalLeave,
             swappedDays,
             totalBase,
@@ -3196,6 +3270,10 @@ createApp({
     function editShift(guard, sIdx) {
       if (!isAdmin.value || !scheduleEditMode.value) return;
       const day = currentCycleDays.value[sIdx];
+      if (day && getEffectiveShift(guard, sIdx, day.dateString) === 'R') {
+        alert('⚠️ วันนี้ถูกลดจุดและแสดงเป็น R แล้ว หากต้องการเปลี่ยนกะ กรุณายกเลิกการลดจุดของวันนั้นก่อน');
+        return;
+      }
       if (day && leaveShiftIndex.value[`${guard.no}|${day.dateString}`]) {
         alert('⚠️ วันที่นี้มีรายการแจ้งลาอยู่ กรุณาแก้ไขหรือยกเลิกรายการลาในหัวข้อแจ้งคนลาก่อน');
         return;
@@ -3330,6 +3408,7 @@ createApp({
           case 'D': return 'bg-amber-300 text-amber-950 border-amber-500 ring-1 ring-amber-400 font-black';
           case 'N': return 'bg-indigo-300 text-indigo-950 border-indigo-500 ring-1 ring-indigo-400 font-black';
           case 'H': return 'bg-slate-300 text-slate-700 border-slate-400 ring-1 ring-slate-400 font-bold';
+          case 'R': return 'bg-rose-300 text-rose-950 border-rose-500 ring-1 ring-rose-400 font-black';
           case 'L': return 'bg-red-300 text-red-950 border-red-500 ring-1 ring-red-400 font-black';
           case 'PH': return 'bg-purple-300 text-purple-950 border-purple-500 ring-1 ring-purple-400 font-black';
           default: return 'bg-amber-100 text-slate-900 ring-1 ring-amber-300';
@@ -3339,6 +3418,7 @@ createApp({
         case 'D': return 'bg-amber-100/90 text-amber-950 border-amber-300';
         case 'N': return 'bg-indigo-100/90 text-indigo-950 border-indigo-300';
         case 'H': return 'bg-slate-200/80 text-slate-500 border-slate-300';
+        case 'R': return 'bg-rose-100 text-rose-900 border-rose-300';
         case 'L': return 'bg-red-200 text-red-950 border-red-300';
         case 'PH': return 'bg-purple-200 text-purple-950 border-purple-300';
         default: return 'bg-white text-slate-700';
@@ -3735,6 +3815,7 @@ createApp({
       getDailyReductionOptions,
       saveDailyReductionForm,
       getDailyReductionCodes,
+      getReducedPostCodeForStaff,
       payrollCycles,
       selectedCycleIndex,
       currentCycle,
