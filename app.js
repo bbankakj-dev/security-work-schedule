@@ -586,9 +586,29 @@ createApp({
       return no > 0 ? no : null;
     }
 
+    const dailyReductionRowCache = new Map();
     function getReducedPostCodeForStaff(dateString, shiftType, guardNo) {
-      return getDailyReductionCodes(dateString, shiftType)
-        .find(code => getDailyReductionStaffNo(dateString, shiftType, code) === Number(guardNo)) || null;
+      const codes = getDailyReductionCodes(dateString, shiftType);
+      const explicitlyMapped = codes.find(code => getDailyReductionStaffNo(dateString, shiftType, code) === Number(guardNo));
+      if (explicitlyMapped) return explicitlyMapped;
+
+      // Backfill older reduction records that stored only the code list (or skipped a vacant slot).
+      // Resolve against the un-reduced board so an earlier R cannot hide another reduced position.
+      const date = parseDate(dateString);
+      if (isNaN(date.getTime()) || !codes.length) return null;
+      const cycleId = cycleIdForDate(date);
+      const ctx = getCycleContext(cycleId);
+      if (!ctx) return null;
+      const dayIdx = utcDayNum(date.getFullYear(), date.getMonth(), date.getDate()) - ctx.startDayNum;
+      const signature = ctx.rows.map(row => `${row.no}:${row.shifts?.[dayIdx] ?? ''}`).join('|');
+      const cacheKey = `${dateString}|${shiftType}|${codes.join(',')}|${signature}`;
+      let assignments = dailyReductionRowCache.get(cacheKey);
+      if (!assignments) {
+        const board = buildDayShiftBoard(date, dateString, shiftType, ctx.rows, dayIdx, null, [], true);
+        assignments = Object.fromEntries(codes.map(code => [code, board.slots.find(slot => slot.dailywork === code)?.no ?? null]));
+        dailyReductionRowCache.set(cacheKey, assignments);
+      }
+      return codes.find(code => Number(assignments[code]) === Number(guardNo)) || null;
     }
 
     async function saveDailyReductions() {
@@ -673,8 +693,8 @@ createApp({
                 return;
               }
             }
-            const slot = (board.slots.find(item => item.dailywork === code && item.kind === 'regular'))
-              || baseBoard.slots.find(item => item.dailywork === code && item.kind === 'regular');
+            const slot = baseBoard.slots.find(item => item.dailywork === code)
+              || board.slots.find(item => item.dailywork === code);
             if (slot) staffByCode[code] = Number(slot.no);
           });
           next[key] = { codes, staffByCode };
@@ -1926,7 +1946,7 @@ createApp({
       if (!row.isSpare && leaveShiftIndex.value[`${row.no}|${dateString}`]) return 'L';
       const scheduledShift = row.shifts[dayIdx] ?? null;
       const reducedShift = (scheduledShift === 'D' || scheduledShift === 'PH') ? 'D' : (scheduledShift === 'N' ? 'N' : null);
-      if (!ignoreDailyReduction && !row.isSpare && reducedShift && getReducedPostCodeForStaff(dateString, reducedShift, row.no)) return 'R';
+      if (!ignoreDailyReduction && reducedShift && getReducedPostCodeForStaff(dateString, reducedShift, row.no)) return 'R';
       return scheduledShift;
     }
 
@@ -2462,7 +2482,7 @@ createApp({
             const slot = baseBoard.slots.find(item => item.dailywork === code);
             const label = slot?.kind === 'regular' ? slot.name
               : (slot?.kind === 'vacant' ? 'ตำแหน่งว่าง' : (slot?.leaveName ? `ลา: ${slot.leaveName}` : 'ไม่มีผู้ปฏิบัติงาน'));
-            return { code, label };
+            return { code, position: slot?.position || '', label };
           });
         });
         return summary;
@@ -2476,6 +2496,13 @@ createApp({
     const schedSpareInRange = computed(() => spareArrivals.value
       .filter(r => r.date >= schedStartDate.value && r.date <= schedEndDate.value)
       .slice().sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.shift).localeCompare(String(b.shift))));
+    const schedReductionsInRange = computed(() => schedPrint.value.days.flatMap((day, i) => {
+      const stats = schedPrint.value.stats[i];
+      if (!stats?.reductions) return [];
+      return ['D', 'N'].flatMap(shift => stats.reductions[shift].map(item => ({
+        date: day.dateString, shift, code: item.code, position: item.position, label: item.label
+      })));
+    }));
 
     function printSchedule() {
       if (!isAdmin.value) return;
@@ -2508,6 +2535,10 @@ createApp({
       lines.push(['สแปร์ที่มาปฏิบัติงาน']);
       lines.push(['วันที่', 'กะ', 'แทนจุด', 'รหัส', 'ชื่อ-สกุล', 'หมายเหตุ', 'ผู้บันทึก', 'เวลาบันทึก', 'แก้ไขล่าสุด', 'แก้ไขโดย']);
       schedSpareInRange.value.forEach(r => lines.push([r.date, r.shift, r.positionText || '-', r.code || '-', r.name, r.note || '', r.loggedBy, formatActionTimestamp(r.timestamp), formatActionTimestamp(r.updatedAt || r.editedAt), r.updatedBy || r.editedBy || '']));
+      lines.push([]);
+      lines.push(['สรุปรายการลดจุดปฏิบัติงาน']);
+      lines.push(['วันที่', 'กะ', 'Dailywork', 'ตำแหน่ง', 'ผู้ปฏิบัติงาน / สถานะ']);
+      schedReductionsInRange.value.forEach(r => lines.push([r.date, r.shift, r.code, r.position || '-', r.label]));
       return lines.map(l => l.map(csvCell).join(',')).join('\r\n');
     }
 
@@ -3883,6 +3914,7 @@ createApp({
       schedPrint,
       schedLeaveInRange,
       schedSpareInRange,
+      schedReductionsInRange,
       signStartDate,
       signEndDate,
       signMaxDays,
