@@ -681,8 +681,8 @@ createApp({
           reducedWorkers[shift] = codes.map(code => {
             const no = Number(staffByCode[code]);
             const worker = ctx.rows.find(row => Number(row.no) === no);
-            return worker ? { code, name: worker.name } : null;
-          }).filter(Boolean);
+            return { code, name: worker ? worker.name : 'ไม่มีคนประจำลงจุดนี้' };
+          });
         } else delete next[key];
       });
       if (occupiedReductionConflicts.length) {
@@ -694,8 +694,9 @@ createApp({
         const count = base - normalized[shift].length;
         return `${shift === 'D' ? 'เช้า' : 'ดึก'} ${count} จุด${normalized[shift].length ? ` (ลด ${normalized[shift].length})` : ''}`;
       }).join(' · ');
-      const marked = ['D', 'N'].flatMap(shift => reducedWorkers[shift].map(worker => `${worker.name} → R (${worker.code})`));
-      if (!confirm(`ยืนยันลดจุดตามวันที่ ${date} หรือไม่?\n${summary}${marked.length ? `\nปรับสถานะพนักงาน:\n${marked.join('\n')}` : ''}\n\nจุดที่เลือกจะไม่ถูกนับเป็นตำแหน่งขาดและไม่ต้องขอสแปร์`)) return;
+      const marked = ['D', 'N'].flatMap(shift => reducedWorkers[shift].map(worker => `${shift} · ${worker.code} → ${worker.name}${worker.name === 'ไม่มีคนประจำลงจุดนี้' ? '' : ' (R)'}`));
+      const reducedCount = normalized.D.length + normalized.N.length;
+      if (!confirm(`ยืนยันลดจุดตามวันที่ ${date} หรือไม่?\n${summary}\nเลือกทั้งหมด ${reducedCount} จุด${marked.length ? `\n\nรายการจุดและผู้ได้รับสถานะ R:\n${marked.join('\n')}` : ''}\n\nจุดที่เลือกจะไม่ถูกนับเป็นตำแหน่งขาดและไม่ต้องขอสแปร์`)) return;
       const previous = dailyReductions.value;
       dailyReductions.value = next;
       if (!await saveDailyReductions()) {

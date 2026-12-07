@@ -2225,9 +2225,10 @@
               <span class="text-[11px] text-amber-800">คงเหลือ {{ getDailyReductionOptions(dailyReductionForm.date, 'D').length - dailyReductionForm.D.length }} / {{ getDailyReductionOptions(dailyReductionForm.date, 'D').length }} จุด</span>
             </div>
             <div class="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-              <label v-for="option in getDailyReductionOptions(dailyReductionForm.date, 'D')" :key="'D'+option.code" class="flex items-center gap-2 border rounded-lg p-2 hover:bg-amber-50 cursor-pointer">
+              <label v-for="option in getDailyReductionOptions(dailyReductionForm.date, 'D')" :key="'D'+option.code" class="flex items-center gap-2 border rounded-lg p-2 hover:bg-amber-50 cursor-pointer" :class="getDailyReductionCodes(dailyReductionForm.date, 'D').includes(option.code) ? 'border-emerald-400 bg-emerald-50' : ''">
                 <input type="checkbox" :value="option.code" v-model="dailyReductionForm.D" class="accent-amber-600">
                 <span>{{ option.label }}</span>
+                <span v-if="getDailyReductionCodes(dailyReductionForm.date, 'D').includes(option.code)" class="ml-auto whitespace-nowrap text-[10px] font-bold text-emerald-700">✓ ลดแล้ว</span>
               </label>
               <p v-if="!getDailyReductionOptions(dailyReductionForm.date, 'D').length" class="text-slate-500">ไม่มีจุดกะเช้าให้เลือกในวันนี้</p>
             </div>
@@ -2239,9 +2240,10 @@
               <span class="text-[11px] text-indigo-800">คงเหลือ {{ getDailyReductionOptions(dailyReductionForm.date, 'N').length - dailyReductionForm.N.length }} / {{ getDailyReductionOptions(dailyReductionForm.date, 'N').length }} จุด</span>
             </div>
             <div class="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-              <label v-for="option in getDailyReductionOptions(dailyReductionForm.date, 'N')" :key="'N'+option.code" class="flex items-center gap-2 border rounded-lg p-2 hover:bg-indigo-50 cursor-pointer">
+              <label v-for="option in getDailyReductionOptions(dailyReductionForm.date, 'N')" :key="'N'+option.code" class="flex items-center gap-2 border rounded-lg p-2 hover:bg-indigo-50 cursor-pointer" :class="getDailyReductionCodes(dailyReductionForm.date, 'N').includes(option.code) ? 'border-emerald-400 bg-emerald-50' : ''">
                 <input type="checkbox" :value="option.code" v-model="dailyReductionForm.N" class="accent-indigo-600">
                 <span>{{ option.label }}</span>
+                <span v-if="getDailyReductionCodes(dailyReductionForm.date, 'N').includes(option.code)" class="ml-auto whitespace-nowrap text-[10px] font-bold text-emerald-700">✓ ลดแล้ว</span>
               </label>
             </div>
           </section>
