@@ -313,6 +313,9 @@
               <button v-if="isAdmin" @click="resetScheduleToMaster" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1.5 rounded-lg text-xs transition">
                 🔄 รีเซ็ต Master
               </button>
+              <button v-if="isAdmin" @click="openDailyReductionModal" :disabled="!dailyReductionsReady" class="bg-rose-100 hover:bg-rose-200 disabled:opacity-50 text-rose-900 border border-rose-300 font-bold px-2.5 py-1.5 rounded-lg text-xs transition">
+                ⏬ ลดจุดรายวัน (Admin)
+              </button>
             </template>
           </div>
         </div>
@@ -457,7 +460,7 @@
                         ''
                       ]">
                     <div class="font-bold text-amber-300 text-[11px]">{{ getDailyActual(dIdx, 'D') }}</div>
-                    <div class="text-[9px] text-slate-400 font-normal mt-0.5">/{{ getDailyContract(day.date, 'D') }}</div>
+                    <div class="text-[9px] text-slate-400 font-normal mt-0.5">/{{ getDailyContract(day.date, 'D', day.dateString) }}</div>
                     <div v-if="getDailySpareGap(dIdx, day.date, 'D') > 0" class="text-[9px] font-bold mt-0.5" :class="getDailyGapLabel(dIdx, 'D') === 'รอ' ? 'text-amber-300' : 'text-red-500'">
                       {{ getDailyGapLabel(dIdx, 'D') }} {{ getDailySpareGap(dIdx, day.date, 'D') }}
                     </div>
@@ -477,7 +480,7 @@
                         ''
                       ]">
                     <div class="font-bold text-indigo-200 text-[11px]">{{ getDailyActual(dIdx, 'N') }}</div>
-                    <div class="text-[9px] text-slate-400 font-normal mt-0.5">/{{ getDailyContract(day.date, 'N') }}</div>
+                    <div class="text-[9px] text-slate-400 font-normal mt-0.5">/{{ getDailyContract(day.date, 'N', day.dateString) }}</div>
                     <div v-if="getDailySpareGap(dIdx, day.date, 'N') > 0" class="text-[9px] font-bold mt-0.5" :class="getDailyGapLabel(dIdx, 'N') === 'รอ' ? 'text-amber-300' : 'text-red-500'">
                       {{ getDailyGapLabel(dIdx, 'N') }} {{ getDailySpareGap(dIdx, day.date, 'N') }}
                     </div>
@@ -500,7 +503,7 @@
           <div>
             <h2 class="text-base font-bold text-slate-800">📊 สรุปการขอสแปร์ รอบ {{ currentCycle.name }}</h2>
             <p class="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
-              ยอดขอสแปร์ = ตำแหน่งว่าง (รอสแปร์) + แถว 40 (โควตาสแปร์หมุนเวียน) ที่มีกะทำงานในวันนั้น + คนประจำที่แจ้งลา · คนประจำที่ไม่ได้ลา ไม่ต้องขอสแปร์ ·
+              ยอดขอสแปร์ = ตำแหน่งว่างหลังหักจุดที่ Admin ลดรายวัน + แถว 40 (โควตาสแปร์หมุนเวียน) ที่มีกะทำงานในวันนั้น + คนประจำที่แจ้งลา · คนประจำที่ไม่ได้ลา ไม่ต้องขอสแปร์ ·
               ส่วนชื่อสแปร์ที่มาจริง (และจุดที่เข้าแทน) บันทึกที่แท็บ "สแปร์ที่มาปฏิบัติงาน" · กะเช้าจบ 18:30 / กะดึกจบ 06:30 ของวันถัดไป
               ถ้าหมดกะแล้วสแปร์มาไม่ครบ จะสรุปเป็น "จุดขาด"
             </p>
@@ -969,7 +972,7 @@
         <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-3 no-print">
           <div>
             <h2 class="text-base font-bold text-slate-800">ใบลงชื่อเข้าปฏิบัติหน้าที่</h2>
-            <p class="text-xs text-slate-500">จัดตำแหน่งตามจำนวนที่ Fix ไว้รายวัน: กะเช้า จ.-ศ. 19 จุด / เสาร์ 17 จุด / อาทิตย์ 16 จุด และกะดึก 10 จุด · จุดที่ยังไม่มีผู้ปฏิบัติงานจะแสดงเป็นช่องว่างสำหรับสแปร์</p>
+            <p class="text-xs text-slate-500">จัดตำแหน่งตามจำนวนมาตรฐาน: กะเช้า จ.-ศ. 19 จุด / เสาร์ 17 จุด / อาทิตย์ 16 จุด และกะดึก 10 จุด · หักจุดที่ Admin ลดเป็นรายวันแล้ว · จุดที่ยังไม่มีผู้ปฏิบัติงานจะแสดงเป็นช่องว่างสำหรับสแปร์</p>
           </div>
           <div class="flex flex-wrap items-center gap-2 text-xs">
             <div class="flex items-center gap-1 bg-slate-50 border border-slate-300 px-2.5 py-1 rounded-lg">
@@ -2183,6 +2186,59 @@
         <div class="mt-3 pt-2 border-t flex items-center justify-between text-sm font-bold">
           <span>รวมค่าแรงสุทธิในรอบนี้ (รวมเบี้ยขยัน):</span>
           <span class="text-lg text-amber-700 font-mono">{{ fmtMoney(selectedWageGuardDetail.totalPay) }} บาท</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Daily fixed post reduction: Admin only -->
+    <div v-if="showDailyReductionModal && isAdmin" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 no-print">
+      <div class="bg-white rounded-2xl p-5 max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-slate-200">
+        <div class="flex items-start justify-between gap-3 mb-3">
+          <div>
+            <h3 class="font-bold text-slate-900 text-base">⏬ ลดจุดปฏิบัติงานรายวัน</h3>
+            <p class="text-xs text-slate-600 mt-1">เลือกจุดที่งดปฏิบัติงานในวันที่กำหนด จุดที่เลือกจะไม่แสดงเป็นจุดว่าง ไม่ต้องขอสแปร์ และไม่เปลี่ยนกะของคนประจำในตารางหลัก</p>
+          </div>
+          <span class="text-[10px] bg-rose-100 text-rose-800 rounded px-2 py-1 font-bold whitespace-nowrap">เฉพาะ Admin</span>
+        </div>
+
+        <div class="bg-slate-50 border rounded-lg p-2.5 mb-3 flex items-center gap-2 text-xs">
+          <label for="daily-reduction-date" class="font-semibold text-slate-700">วันที่:</label>
+          <input id="daily-reduction-date" type="date" v-model="dailyReductionForm.date" @change="changeDailyReductionDate" class="bg-white border rounded px-2 py-1 font-semibold">
+          <span v-if="!dailyReductionsReady" class="text-amber-700">⏳ กำลังโหลดข้อมูล...</span>
+        </div>
+
+        <div class="grid md:grid-cols-2 gap-3 mb-4">
+          <section class="border border-amber-200 rounded-xl overflow-hidden">
+            <div class="bg-amber-50 px-3 py-2 flex justify-between items-center">
+              <b class="text-amber-950 text-sm">☀️ กะเช้า</b>
+              <span class="text-[11px] text-amber-800">คงเหลือ {{ getDailyReductionOptions(dailyReductionForm.date, 'D').length - dailyReductionForm.D.length }} / {{ getDailyReductionOptions(dailyReductionForm.date, 'D').length }} จุด</span>
+            </div>
+            <div class="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <label v-for="option in getDailyReductionOptions(dailyReductionForm.date, 'D')" :key="'D'+option.code" class="flex items-center gap-2 border rounded-lg p-2 hover:bg-amber-50 cursor-pointer">
+                <input type="checkbox" :value="option.code" v-model="dailyReductionForm.D" class="accent-amber-600">
+                <span>{{ option.label }}</span>
+              </label>
+              <p v-if="!getDailyReductionOptions(dailyReductionForm.date, 'D').length" class="text-slate-500">ไม่มีจุดกะเช้าให้เลือกในวันนี้</p>
+            </div>
+          </section>
+
+          <section class="border border-indigo-200 rounded-xl overflow-hidden">
+            <div class="bg-indigo-50 px-3 py-2 flex justify-between items-center">
+              <b class="text-indigo-950 text-sm">🌙 กะดึก</b>
+              <span class="text-[11px] text-indigo-800">คงเหลือ {{ getDailyReductionOptions(dailyReductionForm.date, 'N').length - dailyReductionForm.N.length }} / {{ getDailyReductionOptions(dailyReductionForm.date, 'N').length }} จุด</span>
+            </div>
+            <div class="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <label v-for="option in getDailyReductionOptions(dailyReductionForm.date, 'N')" :key="'N'+option.code" class="flex items-center gap-2 border rounded-lg p-2 hover:bg-indigo-50 cursor-pointer">
+                <input type="checkbox" :value="option.code" v-model="dailyReductionForm.N" class="accent-indigo-600">
+                <span>{{ option.label }}</span>
+              </label>
+            </div>
+          </section>
+        </div>
+
+        <div class="flex justify-end gap-2">
+          <button @click="showDailyReductionModal = false" class="px-3 py-2 rounded-lg border text-xs font-semibold text-slate-700 hover:bg-slate-50">ยกเลิก</button>
+          <button @click="saveDailyReductionForm" :disabled="!dailyReductionsReady" class="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-bold">💾 ยืนยันและบันทึก</button>
         </div>
       </div>
     </div>

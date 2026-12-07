@@ -553,6 +553,107 @@ createApp({
     const publicHolidays = ref([]);
     const newHoliday = ref({ date: '', name: '' });
 
+    // ลดจำนวนจุดที่ต้องปฏิบัติงาน เฉพาะวันที่/กะนั้น โดยให้ Admin เป็นผู้กำหนด
+    const dailyReductions = ref({});
+    const dailyReductionsReady = ref(!CLOUD_ENABLED);
+    const showDailyReductionModal = ref(false);
+    const dailyReductionForm = ref({ date: '', D: [], N: [] });
+
+    function initDailyReductions() {
+      if (CLOUD_ENABLED) {
+        dailyReductions.value = {};
+        dailyReductionsReady.value = false;
+        return;
+      }
+      const saved = safeParse('sws_daily_reductions', {});
+      dailyReductions.value = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+      dailyReductionsReady.value = true;
+    }
+
+    function dailyReductionKey(dateString, shiftType) {
+      return `${dateString}|${shiftType}`;
+    }
+
+    function getDailyReductionCodes(dateString, shiftType) {
+      return dailyReductions.value[dailyReductionKey(dateString, shiftType)] || [];
+    }
+
+    async function saveDailyReductions() {
+      if (!isAdmin.value) return false;
+      if (CLOUD_ENABLED) {
+        try {
+          await fbDb.collection('settings').doc('daily_reductions').set({ records: plain(dailyReductions.value) });
+        } catch (e) {
+          cloudWriteError(e);
+          return false;
+        }
+      } else {
+        localStorage.setItem('sws_daily_reductions', JSON.stringify(dailyReductions.value));
+      }
+      return true;
+    }
+
+    function openDailyReductionModal() {
+      if (!isAdmin.value) return;
+      if (!dailyReductionsReady.value) { alert('⏳ กำลังโหลดข้อมูลการลดจุด กรุณารอสักครู่'); return; }
+      const date = selectedDateStr.value || fmtDate(new Date());
+      dailyReductionForm.value = {
+        date,
+        D: [...getDailyReductionCodes(date, 'D')],
+        N: [...getDailyReductionCodes(date, 'N')]
+      };
+      showDailyReductionModal.value = true;
+    }
+
+    function changeDailyReductionDate() {
+      const date = dailyReductionForm.value.date;
+      dailyReductionForm.value.D = [...getDailyReductionCodes(date, 'D')];
+      dailyReductionForm.value.N = [...getDailyReductionCodes(date, 'N')];
+    }
+
+    function getDailyReductionOptions(dateString, shiftType) {
+      if (!dateString) return [];
+      const date = parseDate(dateString);
+      if (isNaN(date.getTime())) return [];
+      return getFixedSlotGroups(date, shiftType).flatMap(group =>
+        (DAILYWORK_CODES[shiftType][group.key] || []).slice(0, group.count).map(code => ({
+          code,
+          label: `${group.label} (${code})`
+        }))
+      );
+    }
+
+    async function saveDailyReductionForm() {
+      if (!isAdmin.value) return;
+      if (!dailyReductionsReady.value) { alert('⏳ กำลังโหลดข้อมูลการลดจุด กรุณารอสักครู่'); return; }
+      const date = dailyReductionForm.value.date;
+      if (!date || isNaN(parseDate(date).getTime())) { alert('⚠️ กรุณาเลือกวันที่'); return; }
+      const next = { ...dailyReductions.value };
+      const normalized = {};
+      ['D', 'N'].forEach(shift => {
+        const allowed = new Set(getDailyReductionOptions(date, shift).map(option => option.code));
+        const codes = [...new Set(dailyReductionForm.value[shift] || [])].filter(code => allowed.has(code));
+        normalized[shift] = codes;
+        const key = dailyReductionKey(date, shift);
+        if (codes.length) next[key] = codes;
+        else delete next[key];
+      });
+      const summary = ['D', 'N'].map(shift => {
+        const base = getFixedSlotGroups(parseDate(date), shift).reduce((sum, group) => sum + group.count, 0);
+        const count = base - normalized[shift].length;
+        return `${shift === 'D' ? 'เช้า' : 'ดึก'} ${count} จุด${normalized[shift].length ? ` (ลด ${normalized[shift].length})` : ''}`;
+      }).join(' · ');
+      if (!confirm(`ยืนยันลดจุดตามวันที่ ${date} หรือไม่?\n${summary}\n\nจุดที่เลือกจะไม่ถูกนับเป็นตำแหน่งขาดและไม่ต้องขอสแปร์`)) return;
+      const previous = dailyReductions.value;
+      dailyReductions.value = next;
+      if (!await saveDailyReductions()) {
+        dailyReductions.value = previous;
+        return;
+      }
+      showDailyReductionModal.value = false;
+      alert(`✅ บันทึกการลดจุดแล้ว\n${date} · ${summary}`);
+    }
+
     function initHolidays() {
       if (CLOUD_ENABLED) {
         publicHolidays.value = plain(defaultHolidays);
@@ -1868,6 +1969,11 @@ createApp({
       return 'bg-amber-100 text-amber-800 font-semibold';
     }
 
+    const DAILYWORK_CODES = {
+      D: { siteManager: ['D01'], fireman: ['D13', 'D14', 'D24'], seniorSup: ['D02'], supervisor: ['D03'], asstSup: ['D04'], cctv: ['D05'], driver: ['D06'], admin1: ['D07'], admin2: ['D08'], guard: ['D09', 'D10', 'D11', 'D12', 'D17', 'D18'], reception: ['D15', 'D16'] },
+      N: { supervisor: ['N01'], asstSup: ['N02'], cctv: ['N14'], driver: ['N03'], guard: ['N04', 'N05', 'N06', 'N07', 'N08', 'N09'] }
+    };
+
     // กำหนดตำแหน่งที่ Fix ต่อวัน (จ-ศ: D=19, เสาร์: D=17, อาทิตย์: D=16, กะดึก N=10 ทุกวัน)
     function getFixedSlotGroups(date, shiftType) {
       const dow = date.getDay(); // 0=อา, 1..5=จ-ศ, 6=ส
@@ -1912,10 +2018,11 @@ createApp({
       const occupiedNos = new Set();
       const excessWorkers = [];
 
-      const groups = getFixedSlotGroups(date, shiftType);
-      const dailyworkCodes = shiftType === 'D'
-        ? { siteManager: ['D01'], fireman: ['D13', 'D14', 'D24'], seniorSup: ['D02'], supervisor: ['D03'], asstSup: ['D04'], cctv: ['D05'], driver: ['D06'], admin1: ['D07'], admin2: ['D08'], guard: ['D09', 'D10', 'D11', 'D12', 'D17', 'D18'], reception: ['D15', 'D16'] }
-        : { supervisor: ['N01'], asstSup: ['N02'], cctv: ['N14'], driver: ['N03'], guard: ['N04', 'N05', 'N06', 'N07', 'N08', 'N09'] };
+      const reductions = new Set(getDailyReductionCodes(dateString, shiftType));
+      const groups = getFixedSlotGroups(date, shiftType).map(group => {
+        const slotCodes = (DAILYWORK_CODES[shiftType][group.key] || []).slice(0, group.count).filter(code => !reductions.has(code));
+        return { ...group, count: slotCodes.length, slotCodes };
+      });
       groups.forEach(g => {
         if (g.count <= 0) return;
         const cands = rows.filter(r => g.match(r)).map(r => {
@@ -1947,7 +2054,7 @@ createApp({
         picked.forEach((c, slotIndex) => {
           const { r, s, swIn, spIn, isMovedOut, isWorkingHere, isLeave } = c;
           const posLabel = r.position;
-          const dailywork = (dailyworkCodes[g.key] || [])[slotIndex] || '';
+          const dailywork = g.slotCodes[slotIndex] || '';
           if (swIn) {
             occupiedNos.add(r.no);
             slots.push({
@@ -2982,12 +3089,10 @@ createApp({
     // =========================================================================
     // DAILY CONTRACT CALCULATIONS
     // =========================================================================
-    function getDailyContract(dateObj, shiftType) {
-      if (shiftType === 'N') return 10;
-      const day = dateObj.getDay();
-      if (day === 0) return 16; // Sun
-      if (day === 6) return 17; // Sat
-      return 19; // Mon-Fri
+    function getDailyContract(dateObj, shiftType, dateString = null) {
+      const fixed = getFixedSlotGroups(dateObj, shiftType).reduce((sum, group) => sum + group.count, 0);
+      const keyDate = dateString || fmtDate(dateObj);
+      return Math.max(0, fixed - getDailyReductionCodes(keyDate, shiftType).length);
     }
 
     // จำนวนคนที่ปฏิบัติงานจริงของกะนั้น = รปภ.ประจำที่มาทำงาน (ไม่นับตำแหน่งว่าง/โควตาสแปร์/คนลา) + สแปร์ที่บันทึกว่ามาจริง
@@ -3011,7 +3116,7 @@ createApp({
     }
 
     function getDailySpareGap(dayIdx, dateObj, shiftType) {
-      const contract = getDailyContract(dateObj, shiftType);
+      const contract = getDailyContract(dateObj, shiftType, currentCycleDays.value[dayIdx]?.dateString);
       const actual = getDailyActual(dayIdx, shiftType);
       return Math.max(0, contract - actual);
     }
@@ -3436,6 +3541,14 @@ createApp({
         cloudStatus.value = 'online';
       }, onErr('holidays'));
 
+      fbDb.collection('settings').doc('daily_reductions').onSnapshot(snap => {
+        if (snap.metadata.hasPendingWrites) return;
+        const records = snap.exists ? snap.data().records : null;
+        dailyReductions.value = records && typeof records === 'object' && !Array.isArray(records) ? records : {};
+        dailyReductionsReady.value = true;
+        cloudStatus.value = 'online';
+      }, onErr('daily_reductions'));
+
       fbDb.collection('leaveRecords').onSnapshot(snap => {
         if (snap.metadata.hasPendingWrites) return;
         leaveRecords.value = snap.docs
@@ -3471,9 +3584,9 @@ createApp({
     // Admin: ย้ายข้อมูลที่เคยแก้ไว้ใน localStorage ของเครื่องนี้ ขึ้นระบบกลาง (ทำครั้งเดียว)
     async function migrateLocalToCloud() {
       if (!CLOUD_ENABLED || !isAdmin.value) return;
-      if (!confirm('ย้ายข้อมูลที่บันทึกไว้ในเครื่องนี้ขึ้นระบบกลางหรือไม่?\n\n- ทะเบียน รปภ.ประจำ และวันนักขัตฤกษ์ จะทับข้อมูลในระบบกลาง\n- เฉพาะแถวตารางเวรที่เคยแก้ไข/มีบันทึกลา จะถูกอัปโหลด\n- บัญชีผู้ใช้เดิมในเครื่อง (รหัสผ่านแบบเก่า) จะไม่ถูกย้าย\n- ข้อมูลในเครื่องยังอยู่เหมือนเดิม')) return;
+      if (!confirm('ย้ายข้อมูลที่บันทึกไว้ในเครื่องนี้ขึ้นระบบกลางหรือไม่?\n\n- ทะเบียน รปภ.ประจำ วันนักขัตฤกษ์ และรายการลดจุดรายวัน จะทับข้อมูลในระบบกลาง\n- เฉพาะแถวตารางเวรที่เคยแก้ไข/มีบันทึกลา จะถูกอัปโหลด\n- บัญชีผู้ใช้เดิมในเครื่อง (รหัสผ่านแบบเก่า) จะไม่ถูกย้าย\n- ข้อมูลในเครื่องยังอยู่เหมือนเดิม')) return;
 
-      const sum = { staff: 0, holidays: 0, leaves: 0, spares: 0, rows: 0, cycles: 0 };
+      const sum = { staff: 0, holidays: 0, reductions: 0, leaves: 0, spares: 0, rows: 0, cycles: 0 };
       try {
         const staff = safeParse('sws_permanent_staff', null);
         if (Array.isArray(staff) && staff.length) {
@@ -3484,6 +3597,11 @@ createApp({
         if (Array.isArray(hol)) {
           await fbDb.collection('settings').doc('holidays').set({ list: plain(hol) });
           sum.holidays = hol.length;
+        }
+        const reductions = safeParse('sws_daily_reductions', null);
+        if (reductions && typeof reductions === 'object' && !Array.isArray(reductions)) {
+          await fbDb.collection('settings').doc('daily_reductions').set({ records: plain(reductions) });
+          sum.reductions = Object.keys(reductions).length;
         }
         const leaves = safeParse('sws_leave_records', []);
         if (Array.isArray(leaves) && leaves.length) {
@@ -3516,7 +3634,7 @@ createApp({
           sum.rows += changed.length;
           sum.cycles++;
         }
-        alert(`✅ ย้ายข้อมูลขึ้นระบบกลางสำเร็จ\n- รายชื่อ รปภ.ประจำ: ${sum.staff} ตำแหน่ง\n- วันนักขัตฤกษ์: ${sum.holidays} วัน\n- บันทึกคนลา: ${sum.leaves} รายการ\n- สแปร์ที่มาปฏิบัติงาน: ${sum.spares} รายการ\n- แถวตารางเวรที่แก้ไข: ${sum.rows} แถว (${sum.cycles} รอบ)`);
+        alert(`✅ ย้ายข้อมูลขึ้นระบบกลางสำเร็จ\n- รายชื่อ รปภ.ประจำ: ${sum.staff} ตำแหน่ง\n- วันนักขัตฤกษ์: ${sum.holidays} วัน\n- รายการลดจุดรายวัน: ${sum.reductions} กะ/วัน\n- บันทึกคนลา: ${sum.leaves} รายการ\n- สแปร์ที่มาปฏิบัติงาน: ${sum.spares} รายการ\n- แถวตารางเวรที่แก้ไข: ${sum.rows} แถว (${sum.cycles} รอบ)`);
       } catch (e) {
         cloudWriteError(e);
       }
@@ -3528,6 +3646,7 @@ createApp({
       });
       initUsers();
       initHolidays();
+      initDailyReductions();
       initPermanentStaff();
       initLeaveRecords();
       initSpareArrivals();
@@ -3608,6 +3727,14 @@ createApp({
       removeHoliday,
       isPublicHoliday,
       getHolidayName,
+      dailyReductionsReady,
+      showDailyReductionModal,
+      dailyReductionForm,
+      openDailyReductionModal,
+      changeDailyReductionDate,
+      getDailyReductionOptions,
+      saveDailyReductionForm,
+      getDailyReductionCodes,
       payrollCycles,
       selectedCycleIndex,
       currentCycle,
