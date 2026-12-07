@@ -865,6 +865,13 @@
                           :class="st ? spareStatusClass(st[blk.k]) : ''">{{ st && st[blk.k].status !== 'none' ? (st[blk.k].status === 'ok' ? '✓' : (st[blk.k].status === 'short' ? 'ขาด ' + st[blk.k].missing : (st[blk.k].missing === 0 ? 'รอกะจบ' : 'รอ ' + st[blk.k].missing))) : '' }}</td>
                       <td colspan="5" class="border border-slate-300"></td>
                     </tr>
+                    <tr :class="blk.bg">
+                      <td colspan="4" class="p-0.5 border border-slate-300 text-right pr-2 text-rose-900">{{ blk.label }}: ลดจุด</td>
+                      <td v-for="(st, i) in schedPrint.stats" :key="blk.k + 'r' + i" class="p-0.5 border border-slate-300 text-[8px] text-rose-900 align-top">
+                        <div v-for="item in (st && st.reductions ? st.reductions[blk.k] : [])" :key="item.code" :title="item.code + ' · ' + item.label">{{ item.code }} · {{ item.label }}</div>
+                      </td>
+                      <td colspan="5" class="border border-slate-300"></td>
+                    </tr>
                   </template>
                 </tfoot>
               </table>

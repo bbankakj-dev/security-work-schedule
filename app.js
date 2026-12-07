@@ -663,7 +663,7 @@ createApp({
         Object.keys(staffByCode).forEach(code => { if (!codes.includes(code)) delete staffByCode[code]; });
         if (codes.length) {
           const board = buildDayShiftBoard(parsedDate, date, shift, ctx.rows, dayIdx);
-          const baseBoard = buildDayShiftBoard(parsedDate, date, shift, ctx.rows, dayIdx, null, []);
+          const baseBoard = buildDayShiftBoard(parsedDate, date, shift, ctx.rows, dayIdx, null, [], true);
           codes.forEach(code => {
             if (previousCodes.includes(code) && staffByCode[code]) return;
             if (!previousCodes.includes(code)) {
@@ -1921,12 +1921,12 @@ createApp({
     }
 
     // รายการลาเป็นข้อมูลอ้างอิงร่วมสำหรับทุกหน้าที่คำนวณกะ เพื่อให้ตรงกันแม้เอกสารตารางเวรซิงก์ช้า
-    function getEffectiveShift(row, dayIdx, dateString) {
+    function getEffectiveShift(row, dayIdx, dateString, ignoreDailyReduction = false) {
       if (!row || !Array.isArray(row.shifts)) return null;
       if (!row.isSpare && leaveShiftIndex.value[`${row.no}|${dateString}`]) return 'L';
       const scheduledShift = row.shifts[dayIdx] ?? null;
       const reducedShift = (scheduledShift === 'D' || scheduledShift === 'PH') ? 'D' : (scheduledShift === 'N' ? 'N' : null);
-      if (!row.isSpare && reducedShift && getReducedPostCodeForStaff(dateString, reducedShift, row.no)) return 'R';
+      if (!ignoreDailyReduction && !row.isSpare && reducedShift && getReducedPostCodeForStaff(dateString, reducedShift, row.no)) return 'R';
       return scheduledShift;
     }
 
@@ -2063,7 +2063,7 @@ createApp({
 
     // สร้างบอร์ดตำแหน่งคงที่ของ 1 วัน/กะ: จับคู่คนประจำ, สลับจุด, และสแปร์ ลงในช่องที่ Fix ไว้
     // คืน: { slots, openSlots, occupiedNos, excessWorkers }
-    function buildDayShiftBoard(date, dateString, shiftType, rows, dayIdx, excludeSpareId = null, reductionOverride = null) {
+    function buildDayShiftBoard(date, dateString, shiftType, rows, dayIdx, excludeSpareId = null, reductionOverride = null, ignoreDailyReduction = false) {
       const resolved = resolveDayShiftSwaps(dateString, shiftType);
       const arrs = (arrivalsIndex.value[`${dateString}|${shiftType}`] || []).filter(a => String(a.id) !== String(excludeSpareId));
       const spareByPosNo = new Map();
@@ -2085,8 +2085,8 @@ createApp({
       });
       groups.forEach(g => {
         if (g.count <= 0) return;
-        const cands = rows.filter(r => g.match(r) && getEffectiveShift(r, dayIdx, dateString) !== 'R').map(r => {
-          const s = (r.shifts && dayIdx >= 0 && dayIdx < r.shifts.length) ? getEffectiveShift(r, dayIdx, dateString) : null;
+        const cands = rows.filter(r => g.match(r) && getEffectiveShift(r, dayIdx, dateString, ignoreDailyReduction) !== 'R').map(r => {
+          const s = (r.shifts && dayIdx >= 0 && dayIdx < r.shifts.length) ? getEffectiveShift(r, dayIdx, dateString, ignoreDailyReduction) : null;
           const swIn = resolved.movedInByTarget.get(r.no) || null;
           const spIn = spareByPosNo.get(r.no) || null;
           const isMovedOut = resolved.movedOut.has(r.no);
@@ -2451,7 +2451,21 @@ createApp({
 
       const stats = days.map((day, i) => {
         const c = cells[i];
-        return c ? spareStatsFor(c.ctx.rows, c.idx, day.date, day.dateString) : null;
+        if (!c) return null;
+        const summary = spareStatsFor(c.ctx.rows, c.idx, day.date, day.dateString);
+        summary.reductions = { D: [], N: [] };
+        ['D', 'N'].forEach(shift => {
+          const codes = getDailyReductionCodes(day.dateString, shift);
+          if (!codes.length) return;
+          const baseBoard = buildDayShiftBoard(day.date, day.dateString, shift, c.ctx.rows, c.idx, null, [], true);
+          summary.reductions[shift] = codes.map(code => {
+            const slot = baseBoard.slots.find(item => item.dailywork === code);
+            const label = slot?.kind === 'regular' ? slot.name
+              : (slot?.kind === 'vacant' ? 'ตำแหน่งว่าง' : (slot?.leaveName ? `ลา: ${slot.leaveName}` : 'ไม่มีผู้ปฏิบัติงาน'));
+            return { code, label };
+          });
+        });
+        return summary;
       });
       return { days, rows, stats };
     });
