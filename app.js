@@ -2641,128 +2641,6 @@ createApp({
     const signMaxDays = 31;
     const signReassignments = ref({});
     const signReviewConfirmed = ref('');
-    const attendanceDate = ref(fmtDate(new Date()));
-    const attendanceShift = ref('D');
-    const attendanceEntries = ref([]);
-    const attendanceRecords = ref({});
-    const attendanceHistoryStart = ref(fmtDate(new Date(new Date().getFullYear(), new Date().getMonth(), 1)));
-    const attendanceHistoryEnd = ref(fmtDate(new Date()));
-    const attendanceHistoryRows = ref([]);
-    const attendanceLoadedKey = ref('');
-    const attendanceLoadedRecord = ref(null);
-    const attendanceBusy = ref(false);
-    function attendanceKey(date, shift) { return `${date}_${shift}`; }
-    function initAttendanceRecords() {
-      const saved = safeParse('sws_attendance_records', {});
-      attendanceRecords.value = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
-    }
-
-    async function loadAttendanceForm() {
-      if (!isSupervisor.value) return;
-      const date = attendanceDate.value;
-      if (!date || isNaN(parseDate(date).getTime())) { alert('⚠️ กรุณาเลือกวันที่'); return; }
-      attendanceBusy.value = true;
-      attendanceEntries.value = [];
-      attendanceLoadedKey.value = '';
-      attendanceLoadedRecord.value = null;
-      try {
-        signStartDate.value = date;
-        signEndDate.value = date;
-        const parsed = parseDate(date);
-        if (!await loadCyclesForDays([{ date: parsed }])) { alert('⚠️ โหลดตารางของวันที่เลือกไม่สำเร็จ'); return; }
-        const sheet = signSheets.value.find(item => item.dateString === date);
-        if (!sheet) { alert('⚠️ ไม่พบรายการใบลงชื่อของวันที่เลือก'); return; }
-        if (sheet.review[attendanceShift.value].length && signReviewConfirmed.value !== signReviewSignature.value) {
-          alert('⚠️ กรุณาตรวจสอบและยืนยันการจัดตำแหน่งในใบลงชื่อก่อนบันทึกผลเข้างาน');
-          return;
-        }
-        const docKey = attendanceKey(date, attendanceShift.value);
-        const cycleId = cycleIdForDate(parsed);
-        let saved = attendanceRecords.value[`${cycleId}|${docKey}`] || null;
-        if (CLOUD_ENABLED) {
-          const snap = await fbDb.collection('attendanceRecords').doc(`${cycleId}_${docKey}`).get();
-          saved = snap.exists ? snap.data() : null;
-        }
-        const savedByKey = Object.fromEntries((saved?.entries || []).map(entry => [entry.employeeKey, entry]));
-        attendanceLoadedRecord.value = saved;
-        attendanceEntries.value = sheet[attendanceShift.value]
-          .filter(row => row.name && !row.isReliefPool)
-          .map(row => {
-            const employeeKey = `${row.code || `NO${row.no}`}|${row.dailywork || row.no}`;
-            const previous = savedByKey[employeeKey] || {};
-            return {
-              employeeKey, no: row.no, code: row.code, name: row.name, position: row.position,
-              dailywork: row.dailywork || '', status: previous.status || '', actualTime: previous.actualTime || ''
-            };
-          });
-        attendanceLoadedKey.value = `${cycleId}|${docKey}`;
-        if (!attendanceEntries.value.length) alert('ℹ️ ในกะนี้ไม่มีรายชื่อผู้ปฏิบัติงานที่มีข้อมูลพนักงาน');
-      } catch (e) {
-        console.warn('โหลดบันทึกการเข้างานไม่ได้', e);
-        alert('⚠️ โหลดข้อมูลบันทึกการเข้างานไม่สำเร็จ');
-      } finally {
-        attendanceBusy.value = false;
-      }
-    }
-
-    async function saveAttendanceForm() {
-      if (!isSupervisor.value || !attendanceEntries.value.length) return;
-      if (attendanceEntries.value.some(entry => !entry.status)) { alert('⚠️ กรุณาระบุผลการมาปฏิบัติงานให้ครบทุกคน'); return; }
-      const [cycleId, docKey] = attendanceLoadedKey.value.split('|');
-      if (!cycleId || !docKey) { alert('⚠️ กรุณาโหลดรายชื่อก่อนบันทึก'); return; }
-      if (docKey !== attendanceKey(attendanceDate.value, attendanceShift.value)) { alert('⚠️ วันที่หรือกะเปลี่ยนไป กรุณาโหลดรายชื่อใหม่ก่อนบันทึก'); return; }
-      const old = attendanceLoadedRecord.value || attendanceRecords.value[attendanceLoadedKey.value];
-      const now = new Date().toISOString();
-      const record = {
-        date: attendanceDate.value, shift: attendanceShift.value,
-        entries: plain(attendanceEntries.value),
-        loggedBy: currentUser.value?.name || currentUser.value?.username || 'Supervisor',
-        timestamp: old?.timestamp || now, updatedAt: old ? now : null
-      };
-      attendanceBusy.value = true;
-      try {
-        if (CLOUD_ENABLED) {
-          await fbDb.collection('attendanceRecords').doc(`${cycleId}_${docKey}`).set(plain(record));
-        }
-        attendanceLoadedRecord.value = record;
-        attendanceRecords.value = { ...attendanceRecords.value, [attendanceLoadedKey.value]: record };
-        if (!CLOUD_ENABLED) {
-          localStorage.setItem('sws_attendance_records', JSON.stringify(attendanceRecords.value));
-        }
-        alert(`✅ บันทึกผลการมาปฏิบัติงาน ${attendanceDate.value} กะ${attendanceShift.value} แล้ว`);
-        await loadAttendanceHistory();
-      } catch (e) {
-        console.warn('บันทึกผลการเข้างานไม่ได้', e);
-        alert('⚠️ บันทึกผลการเข้างานไม่สำเร็จ');
-      } finally {
-        attendanceBusy.value = false;
-      }
-    }
-
-    async function loadAttendanceHistory() {
-      if (!isSupervisor.value) return;
-      const start = attendanceHistoryStart.value, end = attendanceHistoryEnd.value;
-      if (!start || !end || start > end) { alert('⚠️ กรุณาตรวจสอบช่วงวันที่'); return; }
-      attendanceBusy.value = true;
-      try {
-        let records;
-        if (!CLOUD_ENABLED) {
-          records = Object.values(attendanceRecords.value).filter(record => record.date >= start && record.date <= end);
-        } else {
-          const snap = await fbDb.collection('attendanceRecords').where('date', '>=', start).where('date', '<=', end).get();
-          records = snap.docs.map(doc => doc.data());
-        }
-        attendanceHistoryRows.value = records.flatMap(record => (record.entries || []).map(entry => ({
-          date: record.date, shift: record.shift, ...entry, loggedBy: record.loggedBy || '',
-          timestamp: record.timestamp || '', updatedAt: record.updatedAt || ''
-        }))).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(a.shift).localeCompare(String(b.shift)) || String(a.name).localeCompare(String(b.name)));
-      } catch (e) {
-        console.warn('โหลดประวัติการเข้างานไม่ได้', e);
-        alert('⚠️ โหลดประวัติการเข้างานไม่สำเร็จ');
-      } finally {
-        attendanceBusy.value = false;
-      }
-    }
     const SIGN_DAY_FULL_TH = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'];
     const SIGN_MONTH_TH = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
       'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
@@ -3935,9 +3813,9 @@ createApp({
     // Admin: ย้ายข้อมูลที่เคยแก้ไว้ใน localStorage ของเครื่องนี้ ขึ้นระบบกลาง (ทำครั้งเดียว)
     async function migrateLocalToCloud() {
       if (!CLOUD_ENABLED || !isAdmin.value) return;
-      if (!confirm('ย้ายข้อมูลที่บันทึกไว้ในเครื่องนี้ขึ้นระบบกลางหรือไม่?\n\n- ทะเบียน รปภ.ประจำ ประวัติพนักงานพ้นสภาพ วันนักขัตฤกษ์ และรายการลดจุดรายวัน จะทับข้อมูลในระบบกลาง\n- ประวัติลงเวลา คนลา สแปร์ และแถวตารางเวรที่เคยแก้ไขจะถูกอัปโหลด\n- บัญชีผู้ใช้เดิมในเครื่อง (รหัสผ่านแบบเก่า) จะไม่ถูกย้าย\n- ข้อมูลในเครื่องยังอยู่เหมือนเดิม')) return;
+      if (!confirm('ย้ายข้อมูลที่บันทึกไว้ในเครื่องนี้ขึ้นระบบกลางหรือไม่?\n\n- ทะเบียน รปภ.ประจำ ประวัติพนักงานพ้นสภาพ วันนักขัตฤกษ์ และรายการลดจุดรายวัน จะทับข้อมูลในระบบกลาง\n- ข้อมูลคนลา สแปร์ และแถวตารางเวรที่เคยแก้ไขจะถูกอัปโหลด\n- บัญชีผู้ใช้เดิมในเครื่อง (รหัสผ่านแบบเก่า) จะไม่ถูกย้าย\n- ข้อมูลในเครื่องยังอยู่เหมือนเดิม')) return;
 
-      const sum = { staff: 0, former: 0, attendance: 0, holidays: 0, reductions: 0, leaves: 0, spares: 0, rows: 0, cycles: 0 };
+      const sum = { staff: 0, former: 0, holidays: 0, reductions: 0, leaves: 0, spares: 0, rows: 0, cycles: 0 };
       try {
         const staff = safeParse('sws_permanent_staff', null);
         if (Array.isArray(staff) && staff.length) {
@@ -3948,15 +3826,6 @@ createApp({
         if (Array.isArray(former) && former.length) {
           await fbDb.collection('roster').doc('history').set({ staff: plain(former) });
           sum.former = former.length;
-        }
-        const attendance = safeParse('sws_attendance_records', {});
-        if (attendance && typeof attendance === 'object' && !Array.isArray(attendance)) {
-          for (const [key, record] of Object.entries(attendance)) {
-            const [cycleId, docKey] = key.split('|');
-            if (!cycleId || !docKey || !record) continue;
-            await fbDb.collection('attendanceRecords').doc(`${cycleId}_${docKey}`).set(plain(record));
-            sum.attendance++;
-          }
         }
         const hol = safeParse('sws_public_holidays', null);
         if (Array.isArray(hol)) {
@@ -3999,7 +3868,7 @@ createApp({
           sum.rows += changed.length;
           sum.cycles++;
         }
-        alert(`✅ ย้ายข้อมูลขึ้นระบบกลางสำเร็จ\n- รายชื่อ รปภ.ประจำ: ${sum.staff} ตำแหน่ง\n- ประวัติพนักงานพ้นสภาพ: ${sum.former} รายการ\n- ประวัติลงเวลา: ${sum.attendance} กะ\n- วันนักขัตฤกษ์: ${sum.holidays} วัน\n- รายการลดจุดรายวัน: ${sum.reductions} กะ/วัน\n- บันทึกคนลา: ${sum.leaves} รายการ\n- สแปร์ที่มาปฏิบัติงาน: ${sum.spares} รายการ\n- แถวตารางเวรที่แก้ไข: ${sum.rows} แถว (${sum.cycles} รอบ)`);
+        alert(`✅ ย้ายข้อมูลขึ้นระบบกลางสำเร็จ\n- รายชื่อ รปภ.ประจำ: ${sum.staff} ตำแหน่ง\n- ประวัติพนักงานพ้นสภาพ: ${sum.former} รายการ\n\n- วันนักขัตฤกษ์: ${sum.holidays} วัน\n- รายการลดจุดรายวัน: ${sum.reductions} กะ/วัน\n- บันทึกคนลา: ${sum.leaves} รายการ\n- สแปร์ที่มาปฏิบัติงาน: ${sum.spares} รายการ\n- แถวตารางเวรที่แก้ไข: ${sum.rows} แถว (${sum.cycles} รอบ)`);
       } catch (e) {
         cloudWriteError(e);
       }
@@ -4014,7 +3883,6 @@ createApp({
       initDailyReductions();
       initPermanentStaff();
       initFormerStaff();
-      initAttendanceRecords();
       initLeaveRecords();
       initSpareArrivals();
       initRegularSpares();
@@ -4175,17 +4043,7 @@ createApp({
       signHasReviewItems,
       signReviewConfirmed,
       signReviewSignature,
-      attendanceDate,
-      attendanceShift,
-      attendanceEntries,
-      attendanceHistoryStart,
-      attendanceHistoryEnd,
-      attendanceHistoryRows,
-      attendanceBusy,
-      loadAttendanceForm,
-      saveAttendanceForm,
-      loadAttendanceHistory,
-      setSignReassignment,
+setSignReassignment,
       confirmSignAssignments,
       printSignSheet,
       printSchedule,

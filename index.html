@@ -1003,7 +1003,7 @@
         <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-3 no-print">
           <div>
             <h2 class="text-base font-bold text-slate-800">ใบลงชื่อเข้าปฏิบัติหน้าที่</h2>
-            <p class="text-xs text-slate-500">จัดตำแหน่งตามจำนวนมาตรฐาน: กะเช้า จ.-ศ. 19 จุด / เสาร์ 17 จุด / อาทิตย์ 16 จุด และกะดึก 10 จุด · หักจุดที่ Admin ลดเป็นรายวันแล้ว · จุดที่ยังไม่มีผู้ปฏิบัติงานจะแสดงเป็นช่องว่างสำหรับสแปร์</p>
+            <p class="text-xs text-slate-500">ดึงรายชื่อจากตารางเวรรวม คนลา สแปร์ที่บันทึกว่ามาปฏิบัติงาน การสลับจุด และรายการลดจุด โดยใช้ข้อมูลชุดเดียวกัน · จัดตำแหน่งตามจำนวนมาตรฐานและแสดงจุดที่ยังว่างสำหรับสแปร์</p>
           </div>
           <div class="flex flex-wrap items-center gap-2 text-xs">
             <div class="flex items-center gap-1 bg-slate-50 border border-slate-300 px-2.5 py-1 rounded-lg">
@@ -1048,48 +1048,6 @@
             <span v-else class="text-amber-900 text-xs">ต้องยืนยันก่อนกดพิมพ์</span>
           </div>
         </div>
-
-        <section class="no-print bg-white border border-emerald-200 rounded-xl p-4 space-y-3">
-          <div>
-            <h3 class="font-bold text-slate-900">🕒 บันทึกการมาปฏิบัติงานจริง</h3>
-            <p class="text-xs text-slate-600 mt-1">Supervisor บันทึกผลและเวลาโดยอ้างอิงใบลงชื่อ ระบบเก็บชื่อ/รหัส ณ วันที่ปฏิบัติงาน เพื่อค้นย้อนหลังได้แม้พนักงานพ้นสภาพ</p>
-          </div>
-          <div class="flex flex-wrap items-end gap-2 text-xs">
-            <label class="font-semibold text-slate-700">วันที่ <input type="date" v-model="attendanceDate" class="ml-1 border rounded px-2 py-1"></label>
-            <label class="font-semibold text-slate-700">กะ
-              <select v-model="attendanceShift" class="ml-1 border rounded px-2 py-1"><option value="D">เช้า (D)</option><option value="N">ดึก (N)</option></select>
-            </label>
-            <button @click="loadAttendanceForm" :disabled="attendanceBusy" class="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold px-3 py-1.5 rounded-lg">โหลดรายชื่อ</button>
-            <button v-if="attendanceEntries.length" @click="saveAttendanceForm" :disabled="attendanceBusy" class="bg-slate-900 hover:bg-slate-700 disabled:opacity-50 text-white font-bold px-3 py-1.5 rounded-lg">💾 บันทึกผล</button>
-          </div>
-          <div v-if="attendanceEntries.length" class="overflow-x-auto border rounded-lg">
-            <table class="w-full text-xs text-left">
-              <thead class="bg-slate-100 font-semibold"><tr><th class="p-2">ชื่อ - สกุล</th><th class="p-2">ตำแหน่ง / Dailywork</th><th class="p-2">ผลการปฏิบัติงาน</th><th class="p-2">เวลามาถึง (ถ้ามี)</th></tr></thead>
-              <tbody class="divide-y divide-slate-100">
-                <tr v-for="entry in attendanceEntries" :key="entry.employeeKey">
-                  <td class="p-2"><b>{{ entry.name }}</b><span class="block text-[10px] text-slate-500">{{ entry.code }}</span></td>
-                  <td class="p-2">{{ entry.position }} · {{ entry.dailywork }}</td>
-                  <td class="p-2"><select v-model="entry.status" class="border rounded px-2 py-1 bg-white"><option value="">-- เลือก --</option><option value="PRESENT">มาปฏิบัติงาน</option><option value="ABSENT">ไม่มาปฏิบัติงาน</option><option value="OTHER">มีเหตุ/ตรวจสอบ</option></select></td>
-                  <td class="p-2"><input type="time" v-model="entry.actualTime" class="border rounded px-2 py-1"></td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="border-t pt-3 space-y-2">
-            <div class="flex flex-wrap items-end gap-2 text-xs">
-              <b class="mr-2">ประวัติการลงเวลา</b>
-              <label>ตั้งแต่ <input type="date" v-model="attendanceHistoryStart" class="border rounded px-2 py-1"></label>
-              <label>ถึง <input type="date" v-model="attendanceHistoryEnd" class="border rounded px-2 py-1"></label>
-              <button @click="loadAttendanceHistory" :disabled="attendanceBusy" class="bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-slate-800 font-semibold px-3 py-1.5 rounded-lg">ค้นประวัติ</button>
-            </div>
-            <div v-if="attendanceHistoryRows.length" class="overflow-x-auto border rounded-lg max-h-64">
-              <table class="w-full text-xs text-left"><thead class="bg-slate-100 sticky top-0"><tr><th class="p-2">วันที่</th><th class="p-2">กะ</th><th class="p-2">รหัส</th><th class="p-2">ชื่อ - สกุล</th><th class="p-2">ตำแหน่ง</th><th class="p-2">ผล</th><th class="p-2">เวลา</th><th class="p-2">ผู้บันทึก</th></tr></thead>
-                <tbody class="divide-y divide-slate-100"><tr v-for="(row, i) in attendanceHistoryRows" :key="row.date + row.shift + row.employeeKey + i"><td class="p-2 font-mono">{{ row.date }}</td><td class="p-2">{{ row.shift }}</td><td class="p-2 font-mono">{{ row.code }}</td><td class="p-2 font-semibold">{{ row.name }}</td><td class="p-2">{{ row.position }}</td><td class="p-2">{{ row.status === 'PRESENT' ? 'มาปฏิบัติงาน' : (row.status === 'ABSENT' ? 'ไม่มาปฏิบัติงาน' : 'มีเหตุ/ตรวจสอบ') }}</td><td class="p-2 font-mono">{{ row.actualTime || '-' }}</td><td class="p-2">{{ row.loggedBy }}<span class="block text-[10px] text-slate-400">{{ formatActionTimestamp(row.timestamp) }}</span></td></tr></tbody>
-              </table>
-            </div>
-            <p v-else class="text-[11px] text-slate-400">ยังไม่มีประวัติในช่วงวันที่นี้ หรือยังไม่ได้ค้นประวัติ</p>
-          </div>
-        </section>
 
         <div id="printableSignArea" class="space-y-4">
           <div v-for="sh in signSheets" :key="sh.dateString"
