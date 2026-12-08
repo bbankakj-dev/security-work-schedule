@@ -207,11 +207,6 @@
                   class="px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition whitespace-nowrap shrink-0">
             👤 สรุปรายบุคคล (รปภ.)
           </button>
-          <button @click="selectTab('permanent_roster')" 
-                  :class="currentTab === 'permanent_roster' ? 'bg-amber-500 text-slate-950 font-bold shadow-sm' : 'text-slate-600 hover:bg-slate-100'"
-                  class="px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition whitespace-nowrap shrink-0">
-            👥 จัดการ รปภ.ประจำ
-          </button>
           <button @click="selectTab('sign_sheet')" 
                   :class="currentTab === 'sign_sheet' ? 'bg-amber-500 text-slate-950 font-bold shadow-sm' : 'text-slate-600 hover:bg-slate-100'"
                   class="px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition whitespace-nowrap shrink-0">
@@ -223,6 +218,11 @@
                   class="px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition whitespace-nowrap shrink-0">
             📄 สรุปตารางเวรและสแปร์
             <span v-if="!isAdmin" class="text-[9px] bg-slate-200 text-slate-600 px-1 py-0.2 rounded">เฉพาะ Admin</span>
+          </button>
+          <button v-if="isAdmin" @click="selectTab('permanent_roster')" 
+                  :class="currentTab === 'permanent_roster' ? 'bg-amber-500 text-slate-950 font-bold shadow-sm' : 'text-slate-600 hover:bg-slate-100'"
+                  class="px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition whitespace-nowrap shrink-0">
+            👥 จัดการ รปภ.ประจำ
           </button>
           <button @click="selectTab('billing')" 
                   :class="currentTab === 'billing' ? 'bg-amber-500 text-slate-950 font-bold shadow-sm' : 'text-slate-600 hover:bg-slate-100'"
@@ -1049,6 +1049,48 @@
           </div>
         </div>
 
+        <section class="no-print bg-white border border-emerald-200 rounded-xl p-4 space-y-3">
+          <div>
+            <h3 class="font-bold text-slate-900">🕒 บันทึกการมาปฏิบัติงานจริง</h3>
+            <p class="text-xs text-slate-600 mt-1">Supervisor บันทึกผลและเวลาโดยอ้างอิงใบลงชื่อ ระบบเก็บชื่อ/รหัส ณ วันที่ปฏิบัติงาน เพื่อค้นย้อนหลังได้แม้พนักงานพ้นสภาพ</p>
+          </div>
+          <div class="flex flex-wrap items-end gap-2 text-xs">
+            <label class="font-semibold text-slate-700">วันที่ <input type="date" v-model="attendanceDate" class="ml-1 border rounded px-2 py-1"></label>
+            <label class="font-semibold text-slate-700">กะ
+              <select v-model="attendanceShift" class="ml-1 border rounded px-2 py-1"><option value="D">เช้า (D)</option><option value="N">ดึก (N)</option></select>
+            </label>
+            <button @click="loadAttendanceForm" :disabled="attendanceBusy" class="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold px-3 py-1.5 rounded-lg">โหลดรายชื่อ</button>
+            <button v-if="attendanceEntries.length" @click="saveAttendanceForm" :disabled="attendanceBusy" class="bg-slate-900 hover:bg-slate-700 disabled:opacity-50 text-white font-bold px-3 py-1.5 rounded-lg">💾 บันทึกผล</button>
+          </div>
+          <div v-if="attendanceEntries.length" class="overflow-x-auto border rounded-lg">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-slate-100 font-semibold"><tr><th class="p-2">ชื่อ - สกุล</th><th class="p-2">ตำแหน่ง / Dailywork</th><th class="p-2">ผลการปฏิบัติงาน</th><th class="p-2">เวลามาถึง (ถ้ามี)</th></tr></thead>
+              <tbody class="divide-y divide-slate-100">
+                <tr v-for="entry in attendanceEntries" :key="entry.employeeKey">
+                  <td class="p-2"><b>{{ entry.name }}</b><span class="block text-[10px] text-slate-500">{{ entry.code }}</span></td>
+                  <td class="p-2">{{ entry.position }} · {{ entry.dailywork }}</td>
+                  <td class="p-2"><select v-model="entry.status" class="border rounded px-2 py-1 bg-white"><option value="">-- เลือก --</option><option value="PRESENT">มาปฏิบัติงาน</option><option value="ABSENT">ไม่มาปฏิบัติงาน</option><option value="OTHER">มีเหตุ/ตรวจสอบ</option></select></td>
+                  <td class="p-2"><input type="time" v-model="entry.actualTime" class="border rounded px-2 py-1"></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="border-t pt-3 space-y-2">
+            <div class="flex flex-wrap items-end gap-2 text-xs">
+              <b class="mr-2">ประวัติการลงเวลา</b>
+              <label>ตั้งแต่ <input type="date" v-model="attendanceHistoryStart" class="border rounded px-2 py-1"></label>
+              <label>ถึง <input type="date" v-model="attendanceHistoryEnd" class="border rounded px-2 py-1"></label>
+              <button @click="loadAttendanceHistory" :disabled="attendanceBusy" class="bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-slate-800 font-semibold px-3 py-1.5 rounded-lg">ค้นประวัติ</button>
+            </div>
+            <div v-if="attendanceHistoryRows.length" class="overflow-x-auto border rounded-lg max-h-64">
+              <table class="w-full text-xs text-left"><thead class="bg-slate-100 sticky top-0"><tr><th class="p-2">วันที่</th><th class="p-2">กะ</th><th class="p-2">รหัส</th><th class="p-2">ชื่อ - สกุล</th><th class="p-2">ตำแหน่ง</th><th class="p-2">ผล</th><th class="p-2">เวลา</th><th class="p-2">ผู้บันทึก</th></tr></thead>
+                <tbody class="divide-y divide-slate-100"><tr v-for="(row, i) in attendanceHistoryRows" :key="row.date + row.shift + row.employeeKey + i"><td class="p-2 font-mono">{{ row.date }}</td><td class="p-2">{{ row.shift }}</td><td class="p-2 font-mono">{{ row.code }}</td><td class="p-2 font-semibold">{{ row.name }}</td><td class="p-2">{{ row.position }}</td><td class="p-2">{{ row.status === 'PRESENT' ? 'มาปฏิบัติงาน' : (row.status === 'ABSENT' ? 'ไม่มาปฏิบัติงาน' : 'มีเหตุ/ตรวจสอบ') }}</td><td class="p-2 font-mono">{{ row.actualTime || '-' }}</td><td class="p-2">{{ row.loggedBy }}<span class="block text-[10px] text-slate-400">{{ formatActionTimestamp(row.timestamp) }}</span></td></tr></tbody>
+              </table>
+            </div>
+            <p v-else class="text-[11px] text-slate-400">ยังไม่มีประวัติในช่วงวันที่นี้ หรือยังไม่ได้ค้นประวัติ</p>
+          </div>
+        </section>
+
         <div id="printableSignArea" class="space-y-4">
           <div v-for="sh in signSheets" :key="sh.dateString"
                class="sign-page bg-white p-4 sm:p-5 rounded-xl shadow-sm border border-slate-200 text-slate-900 space-y-2">
@@ -1117,11 +1159,11 @@
       <!-- ===================================================================== -->
       <!-- TAB 3: จัดการ รปภ.ประจำ (Permanent Roster Management)                  -->
       <!-- ===================================================================== -->
-      <section v-if="currentTab === 'permanent_roster'" class="space-y-4">
+      <section v-if="currentTab === 'permanent_roster' && isAdmin" class="space-y-4">
         <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 class="text-base font-bold text-slate-800">จัดการข้อมูล รปภ.ประจำ (Permanent Roster)</h2>
-            <p class="text-xs text-slate-500">จัดการรายชื่อ 39 ตำแหน่ง, เพิ่ม/แก้ไขรหัส และชื่อ-สกุล หรือปลดออกเมื่อคนลาออก (ระบบจะคำนวณขอสแปร์อัตโนมัติ)</p>
+            <p class="text-xs text-slate-500">จัดการผู้ครองตำแหน่งปัจจุบัน และเก็บประวัติผู้พ้นสภาพพร้อมวันที่เริ่มงาน/สิ้นสุด โดยไม่ลบข้อมูลเดิม</p>
           </div>
           <!-- Stats badge -->
           <div class="flex items-center gap-2 text-xs">
@@ -1172,10 +1214,30 @@
                     <button @click="openEditStaff(staff)" class="bg-amber-100 hover:bg-amber-200 text-amber-900 px-2 py-0.5 rounded text-[11px] font-semibold transition">
                       {{ staff.isVacant ? '➕ บรรจุคนใหม่' : '✏️ แก้ไข' }}
                     </button>
-                    <button v-if="!staff.isVacant" @click="vacateStaff(staff)" class="bg-red-100 hover:bg-red-200 text-red-800 px-2 py-0.5 rounded text-[11px] font-semibold transition">
-                      ❌ ลาออก/ปลด
+                    <button v-if="!staff.isVacant && isAdmin" @click="openEndEmployment(staff)" class="bg-red-100 hover:bg-red-200 text-red-800 px-2 py-0.5 rounded text-[11px] font-semibold transition">
+                      ⏹ สิ้นสุดการจ้าง
                     </button>
                   </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+          <button @click="showFormerStaff = !showFormerStaff" class="w-full flex items-center justify-between p-3 text-sm font-bold text-slate-800 hover:bg-slate-50">
+            <span>🗂️ ประวัติพนักงานพ้นสภาพ <span class="text-xs text-slate-500">({{ formerStaff.length }} รายการ)</span></span>
+            <span>{{ showFormerStaff ? 'ซ่อน ▲' : 'แสดง ▼' }}</span>
+          </button>
+          <div v-if="showFormerStaff" class="overflow-x-auto border-t border-slate-200">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-slate-100 text-slate-700 font-semibold">
+                <tr><th class="p-2 text-center">No.</th><th class="p-2">ตำแหน่ง</th><th class="p-2">รหัสพนักงาน</th><th class="p-2">ชื่อ - นามสกุล</th><th class="p-2">วันที่เริ่มงาน</th><th class="p-2">วันที่สิ้นสุด</th><th class="p-2">สถานะ</th></tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                <tr v-if="formerStaff.length === 0"><td colspan="7" class="p-3 text-center text-slate-400">ยังไม่มีประวัติพนักงานพ้นสภาพ</td></tr>
+                <tr v-for="person in formerStaff" :key="person.archiveId" class="hover:bg-slate-50">
+                  <td class="p-2 text-center">{{ person.no }}</td><td class="p-2">{{ person.position }}</td><td class="p-2 font-mono">{{ person.code }}</td><td class="p-2 font-semibold">{{ person.name }}</td><td class="p-2 font-mono">{{ person.startDate || '-' }}</td><td class="p-2 font-mono">{{ person.endDate }}</td><td class="p-2"><span class="px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-bold">พ้นสภาพ</span></td>
                 </tr>
               </tbody>
             </table>
@@ -1925,6 +1987,20 @@
           <button @click="saveStaffModal" class="w-1/2 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition">
             บันทึกข้อมูล
           </button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showEndEmploymentModal && endingStaff && isAdmin" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+      <div class="bg-white rounded-2xl p-6 max-w-sm w-full shadow-2xl border border-slate-200">
+        <h3 class="font-bold text-slate-900 text-base mb-1">⏹ สิ้นสุดการจ้างและเก็บประวัติ</h3>
+        <p class="text-xs text-slate-600 mb-4">{{ endingStaff.name }} · {{ endingStaff.code }} · No.{{ endingStaff.no }} {{ endingStaff.position }}</p>
+        <label class="text-xs font-semibold text-slate-700 block mb-1">วันที่สิ้นสุดการจ้าง</label>
+        <input type="date" v-model="endEmploymentDate" class="w-full bg-slate-50 border rounded-lg p-2 font-medium mb-4">
+        <p class="text-[11px] text-slate-500 mb-4">ระบบจะเก็บชื่อ รหัส และวันที่เริ่มงานไว้ในประวัติ แล้วเปลี่ยนช่องตำแหน่งปัจจุบันเป็นว่าง</p>
+        <div class="flex gap-2">
+          <button @click="showEndEmploymentModal = false; endingStaff = null" class="w-1/2 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50">ยกเลิก</button>
+          <button @click="vacateStaff(endingStaff)" class="w-1/2 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold">ยืนยันสิ้นสุดงาน</button>
         </div>
       </div>
     </div>

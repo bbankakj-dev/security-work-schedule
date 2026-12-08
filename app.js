@@ -827,8 +827,18 @@ createApp({
     ];
 
     const permanentStaff = ref([]);
+    const formerStaff = ref([]);
+    const showFormerStaff = ref(false);
+    const showEndEmploymentModal = ref(false);
+    const endingStaff = ref(null);
+    const endEmploymentDate = ref(fmtDate(new Date()));
     const editingStaff = ref(null);
     const showStaffModal = ref(false);
+
+    function initFormerStaff() {
+      const saved = safeParse('sws_former_staff', []);
+      formerStaff.value = Array.isArray(saved) ? saved : [];
+    }
 
     function initPermanentStaff() {
       if (CLOUD_ENABLED) {
@@ -879,6 +889,11 @@ createApp({
       }
       const idx = permanentStaff.value.findIndex(s => s.no === editingStaff.value.no);
       if (idx !== -1) {
+        const existing = permanentStaff.value[idx];
+        if (!existing.isVacant && (existing.code !== editingStaff.value.code.trim() || existing.name !== editingStaff.value.name.trim())) {
+          alert('⚠️ ห้ามเขียนทับข้อมูลบุคคลเดิม กรุณาใช้ “สิ้นสุดการจ้าง” เพื่อเก็บประวัติก่อน แล้วจึงบรรจุพนักงานใหม่ในตำแหน่งว่าง');
+          return;
+        }
         permanentStaff.value[idx].code = editingStaff.value.code.trim();
         permanentStaff.value[idx].name = editingStaff.value.name.trim();
         permanentStaff.value[idx].startDate = editingStaff.value.startDate;
@@ -890,16 +905,48 @@ createApp({
       }
     }
 
-    function vacateStaff(staff) {
-      if (confirm(`⚠️ ยืนยันการปลดออก/ลาออก ของ No.${staff.no} (${staff.name}) หรือไม่?\nเมื่อปลดออก ตำแหน่งนี้จะกลายเป็น "ตำแหน่งว่าง (รอสแปร์)" เพื่อให้ระบบคำนวณยอดขอสแปร์อัตโนมัติ`)) {
-        staff.isVacant = true;
-        staff.name = '';
-        staff.code = '';
-        staff.startDate = '';
-        savePermanentStaff();
-        syncStaffToSchedule();
-        alert(`✅ ปรับสถานะ No.${staff.no} เป็นตำแหน่งว่าง (รอสแปร์) เรียบร้อยแล้ว`);
+    function openEndEmployment(staff) {
+      if (!staff || staff.isVacant || !isAdmin.value) return;
+      endingStaff.value = staff;
+      endEmploymentDate.value = fmtDate(new Date());
+      showEndEmploymentModal.value = true;
+    }
+
+    async function vacateStaff(staff) {
+      if (!isAdmin.value || !staff || staff.isVacant || !endEmploymentDate.value) return;
+      if (staff.startDate && endEmploymentDate.value < staff.startDate) { alert('⚠️ วันที่สิ้นสุดงานต้องไม่ก่อนวันที่เริ่มงาน'); return; }
+      if (!confirm(`ยืนยันสิ้นสุดการจ้างของ ${staff.name} (${staff.code}) วันที่ ${endEmploymentDate.value}?\n\nข้อมูลพนักงานจะถูกเก็บไว้ในประวัติพนักงาน และตำแหน่ง No.${staff.no} จะเปลี่ยนเป็นว่างเพื่อให้ระบบจัดสแปร์`)) return;
+      const record = {
+        archiveId: `${staff.code || 'staff'}_${Date.now()}`,
+        no: Number(staff.no), position: staff.position,
+        code: staff.code, name: staff.name,
+        startDate: staff.startDate || '', endDate: endEmploymentDate.value,
+        workHoursType: staff.workHoursType || '', status: 'ENDED'
+      };
+      const nextFormerStaff = [record, ...formerStaff.value];
+      const nextPermanentStaff = permanentStaff.value.map(item => Number(item.no) === Number(staff.no)
+        ? { ...item, isVacant: true, name: '', code: '', startDate: '' } : { ...item });
+      try {
+        if (CLOUD_ENABLED) {
+          const batch = fbDb.batch();
+          batch.set(fbDb.collection('roster').doc('history'), { staff: plain(nextFormerStaff) });
+          batch.set(fbDb.collection('roster').doc('main'), { staff: plain(nextPermanentStaff) });
+          await batch.commit();
+        } else {
+          localStorage.setItem('sws_former_staff', JSON.stringify(nextFormerStaff));
+          localStorage.setItem('sws_permanent_staff', JSON.stringify(nextPermanentStaff));
+        }
+      } catch (e) {
+        cloudWriteError(e);
+        alert('⚠️ บันทึกประวัติพนักงานไม่สำเร็จ ยังไม่ได้เปลี่ยนตำแหน่ง');
+        return;
       }
+      formerStaff.value = nextFormerStaff;
+      permanentStaff.value = nextPermanentStaff;
+      syncStaffToSchedule();
+      showEndEmploymentModal.value = false;
+      endingStaff.value = null;
+      alert(`✅ เก็บประวัติ ${record.name} แล้ว และปรับตำแหน่ง No.${staff.no} เป็นตำแหน่งว่าง`);
     }
 
     // ซิงก์ ตำแหน่ง/รหัส/ชื่อ/สถานะว่าง จากทะเบียน รปภ.ประจำ ลงในแถวตารางเวร
@@ -919,6 +966,34 @@ createApp({
       syncRowsWithRoster(scheduleData.value);
       // โหมดระบบกลาง: ชื่อ/ตำแหน่งอ้างอิงจากทะเบียน (roster) ทุกครั้งที่โหลด จึงไม่ต้องเขียนตารางซ้ำ
       if (!CLOUD_ENABLED) saveSchedule();
+    }
+
+    function staffForCycleSlot(slot, dateString) {
+      const candidates = formerStaff.value.filter(person => Number(person.no) === Number(slot.no)
+        && person.startDate && person.startDate <= dateString && (!person.endDate || person.endDate >= dateString));
+      if (!slot.isVacant && slot.startDate && slot.startDate <= dateString) candidates.push(slot);
+      candidates.sort((a, b) => String(b.startDate || '').localeCompare(String(a.startDate || '')));
+      if (candidates.length) return candidates[0];
+      if (slot.isVacant || (slot.startDate && slot.startDate > dateString)) return { ...slot, isVacant: true, name: '', code: '', startDate: '' };
+      return slot;
+    }
+
+    function applyRosterHistoryToCycle(rows, cycle) {
+      const days = getCycleDays(cycle);
+      if (!days.length) return rows;
+      const snapshotDate = days[0].dateString;
+      rows.forEach(row => {
+        if (row.no < 1 || row.no > 39) return;
+        const slot = permanentStaff.value.find(person => Number(person.no) === Number(row.no));
+        if (!slot) return;
+        const person = staffForCycleSlot(slot, snapshotDate);
+        row.position = person.position || row.position;
+        row.code = person.isVacant ? '' : (person.code || '');
+        row.name = person.isVacant ? '[ตำแหน่งว่าง - รอสแปร์]' : person.name;
+        row.isSpare = !!person.isVacant;
+        row.workHoursType = person.workHoursType || row.workHoursType;
+      });
+      return rows;
     }
 
     // =========================================================================
@@ -1117,7 +1192,9 @@ createApp({
     function buildCycleRows(cycle) {
       const cycleDays = getCycleDays(cycle);
 
-      const rows = permanentStaff.value.map((staff, idx) => {
+      const cycleStartDate = cycleDays[0]?.dateString || fmtDate(new Date());
+      const rows = permanentStaff.value.map((slot, idx) => {
+        const staff = cycle.id === currentCycle.value.id ? slot : staffForCycleSlot(slot, cycleStartDate);
         // ลำดับใน permanentStaff ตรงกับแถวใน Draft (No.1 = แถว 1 ... No.39 = แถว 39)
         const shifts = cycleDays.map(d => getPatternShift(idx, d.date));
 
@@ -1164,8 +1241,8 @@ createApp({
       }
       const saved = safeParse(`sws_schedule_v3_${cycle.id}`, null);
       if (Array.isArray(saved) && saved.length) {
-        // รอบที่เคยบันทึกไว้: ซิงก์ชื่อ/ตำแหน่งให้ตรงกับทะเบียนล่าสุด (เผื่อแก้รายชื่อตอนอยู่รอบอื่น)
-        syncRowsWithRoster(saved);
+        // รอบย้อนหลังใช้ข้อมูลบุคคลตามช่วงเวลาของรอบ ไม่ซิงก์ทับด้วยทะเบียนปัจจุบัน
+        applyRosterHistoryToCycle(saved, cycle);
         scheduleData.value = saved;
         scheduleRowsReady.value = true;
         return;
@@ -2335,7 +2412,7 @@ createApp({
       }
       const saved = safeParse(`sws_schedule_v3_${cycleId}`, null);
       if (Array.isArray(saved) && saved.length) {
-        syncRowsWithRoster(saved);
+        applyRosterHistoryToCycle(saved, cycle);
         return { rows: saved, startDayNum };
       }
       return { rows: buildCycleRows(cycle), startDayNum };
@@ -2564,6 +2641,128 @@ createApp({
     const signMaxDays = 31;
     const signReassignments = ref({});
     const signReviewConfirmed = ref('');
+    const attendanceDate = ref(fmtDate(new Date()));
+    const attendanceShift = ref('D');
+    const attendanceEntries = ref([]);
+    const attendanceRecords = ref({});
+    const attendanceHistoryStart = ref(fmtDate(new Date(new Date().getFullYear(), new Date().getMonth(), 1)));
+    const attendanceHistoryEnd = ref(fmtDate(new Date()));
+    const attendanceHistoryRows = ref([]);
+    const attendanceLoadedKey = ref('');
+    const attendanceLoadedRecord = ref(null);
+    const attendanceBusy = ref(false);
+    function attendanceKey(date, shift) { return `${date}_${shift}`; }
+    function initAttendanceRecords() {
+      const saved = safeParse('sws_attendance_records', {});
+      attendanceRecords.value = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+    }
+
+    async function loadAttendanceForm() {
+      if (!isSupervisor.value) return;
+      const date = attendanceDate.value;
+      if (!date || isNaN(parseDate(date).getTime())) { alert('⚠️ กรุณาเลือกวันที่'); return; }
+      attendanceBusy.value = true;
+      attendanceEntries.value = [];
+      attendanceLoadedKey.value = '';
+      attendanceLoadedRecord.value = null;
+      try {
+        signStartDate.value = date;
+        signEndDate.value = date;
+        const parsed = parseDate(date);
+        if (!await loadCyclesForDays([{ date: parsed }])) { alert('⚠️ โหลดตารางของวันที่เลือกไม่สำเร็จ'); return; }
+        const sheet = signSheets.value.find(item => item.dateString === date);
+        if (!sheet) { alert('⚠️ ไม่พบรายการใบลงชื่อของวันที่เลือก'); return; }
+        if (sheet.review[attendanceShift.value].length && signReviewConfirmed.value !== signReviewSignature.value) {
+          alert('⚠️ กรุณาตรวจสอบและยืนยันการจัดตำแหน่งในใบลงชื่อก่อนบันทึกผลเข้างาน');
+          return;
+        }
+        const docKey = attendanceKey(date, attendanceShift.value);
+        const cycleId = cycleIdForDate(parsed);
+        let saved = attendanceRecords.value[`${cycleId}|${docKey}`] || null;
+        if (CLOUD_ENABLED) {
+          const snap = await fbDb.collection('attendanceRecords').doc(`${cycleId}_${docKey}`).get();
+          saved = snap.exists ? snap.data() : null;
+        }
+        const savedByKey = Object.fromEntries((saved?.entries || []).map(entry => [entry.employeeKey, entry]));
+        attendanceLoadedRecord.value = saved;
+        attendanceEntries.value = sheet[attendanceShift.value]
+          .filter(row => row.name && !row.isReliefPool)
+          .map(row => {
+            const employeeKey = `${row.code || `NO${row.no}`}|${row.dailywork || row.no}`;
+            const previous = savedByKey[employeeKey] || {};
+            return {
+              employeeKey, no: row.no, code: row.code, name: row.name, position: row.position,
+              dailywork: row.dailywork || '', status: previous.status || '', actualTime: previous.actualTime || ''
+            };
+          });
+        attendanceLoadedKey.value = `${cycleId}|${docKey}`;
+        if (!attendanceEntries.value.length) alert('ℹ️ ในกะนี้ไม่มีรายชื่อผู้ปฏิบัติงานที่มีข้อมูลพนักงาน');
+      } catch (e) {
+        console.warn('โหลดบันทึกการเข้างานไม่ได้', e);
+        alert('⚠️ โหลดข้อมูลบันทึกการเข้างานไม่สำเร็จ');
+      } finally {
+        attendanceBusy.value = false;
+      }
+    }
+
+    async function saveAttendanceForm() {
+      if (!isSupervisor.value || !attendanceEntries.value.length) return;
+      if (attendanceEntries.value.some(entry => !entry.status)) { alert('⚠️ กรุณาระบุผลการมาปฏิบัติงานให้ครบทุกคน'); return; }
+      const [cycleId, docKey] = attendanceLoadedKey.value.split('|');
+      if (!cycleId || !docKey) { alert('⚠️ กรุณาโหลดรายชื่อก่อนบันทึก'); return; }
+      if (docKey !== attendanceKey(attendanceDate.value, attendanceShift.value)) { alert('⚠️ วันที่หรือกะเปลี่ยนไป กรุณาโหลดรายชื่อใหม่ก่อนบันทึก'); return; }
+      const old = attendanceLoadedRecord.value || attendanceRecords.value[attendanceLoadedKey.value];
+      const now = new Date().toISOString();
+      const record = {
+        date: attendanceDate.value, shift: attendanceShift.value,
+        entries: plain(attendanceEntries.value),
+        loggedBy: currentUser.value?.name || currentUser.value?.username || 'Supervisor',
+        timestamp: old?.timestamp || now, updatedAt: old ? now : null
+      };
+      attendanceBusy.value = true;
+      try {
+        if (CLOUD_ENABLED) {
+          await fbDb.collection('attendanceRecords').doc(`${cycleId}_${docKey}`).set(plain(record));
+        }
+        attendanceLoadedRecord.value = record;
+        attendanceRecords.value = { ...attendanceRecords.value, [attendanceLoadedKey.value]: record };
+        if (!CLOUD_ENABLED) {
+          localStorage.setItem('sws_attendance_records', JSON.stringify(attendanceRecords.value));
+        }
+        alert(`✅ บันทึกผลการมาปฏิบัติงาน ${attendanceDate.value} กะ${attendanceShift.value} แล้ว`);
+        await loadAttendanceHistory();
+      } catch (e) {
+        console.warn('บันทึกผลการเข้างานไม่ได้', e);
+        alert('⚠️ บันทึกผลการเข้างานไม่สำเร็จ');
+      } finally {
+        attendanceBusy.value = false;
+      }
+    }
+
+    async function loadAttendanceHistory() {
+      if (!isSupervisor.value) return;
+      const start = attendanceHistoryStart.value, end = attendanceHistoryEnd.value;
+      if (!start || !end || start > end) { alert('⚠️ กรุณาตรวจสอบช่วงวันที่'); return; }
+      attendanceBusy.value = true;
+      try {
+        let records;
+        if (!CLOUD_ENABLED) {
+          records = Object.values(attendanceRecords.value).filter(record => record.date >= start && record.date <= end);
+        } else {
+          const snap = await fbDb.collection('attendanceRecords').where('date', '>=', start).where('date', '<=', end).get();
+          records = snap.docs.map(doc => doc.data());
+        }
+        attendanceHistoryRows.value = records.flatMap(record => (record.entries || []).map(entry => ({
+          date: record.date, shift: record.shift, ...entry, loggedBy: record.loggedBy || '',
+          timestamp: record.timestamp || '', updatedAt: record.updatedAt || ''
+        }))).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(a.shift).localeCompare(String(b.shift)) || String(a.name).localeCompare(String(b.name)));
+      } catch (e) {
+        console.warn('โหลดประวัติการเข้างานไม่ได้', e);
+        alert('⚠️ โหลดประวัติการเข้างานไม่สำเร็จ');
+      } finally {
+        attendanceBusy.value = false;
+      }
+    }
     const SIGN_DAY_FULL_TH = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'];
     const SIGN_MONTH_TH = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
       'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
@@ -3509,6 +3708,10 @@ createApp({
         alert('🔒 หัวข้อ "สรุปตารางเวรและสแปร์" สงวนสิทธิ์เฉพาะ Admin (Site Manager) เท่านั้น');
         return;
       }
+      if (tab === 'permanent_roster' && !isAdmin.value) {
+        alert('🔒 หัวข้อ "จัดการ รปภ.ประจำ" สงวนสิทธิ์เฉพาะ Admin (Site Manager) เท่านั้น');
+        return;
+      }
       if (tab === 'wage_summary' && !isAdmin.value) {
         alert('🔒 หัวข้อ "อัตราค่าแรง" สงวนสิทธิ์เฉพาะ Admin (Site Manager) เท่านั้น');
         return;
@@ -3591,7 +3794,7 @@ createApp({
       }
     }
 
-    // นำแถวที่แก้ไขในระบบกลางมาทับแถวจากแพทเทิร์น แล้วซิงก์ชื่อ/ตำแหน่งตามทะเบียนล่าสุด
+    // นำแถวที่แก้ไขในระบบกลางมาทับแถวจากแพทเทิร์น; รอบย้อนหลังยึดข้อมูลบุคคลตามประวัติ
     function overlayRows(base, cloudRows, cycle) {
       const len = getCycleDays(cycle).length;
       cloudRows.forEach(cr => {
@@ -3599,7 +3802,8 @@ createApp({
         const i = base.findIndex(r => r.no === cr.no);
         if (i !== -1) base[i] = cr;
       });
-      syncRowsWithRoster(base);
+      if (cycle.id === currentCycle.value.id) syncRowsWithRoster(base);
+      else applyRosterHistoryToCycle(base, cycle);
       return base;
     }
 
@@ -3657,8 +3861,29 @@ createApp({
         const staff = snap.exists ? snap.data().staff : null;
         if (Array.isArray(staff) && staff.length) permanentStaff.value = staff;
         syncRowsWithRoster(scheduleData.value);
+        const refreshed = { ...cloudCycleCache.value };
+        Object.keys(refreshed).forEach(id => {
+          const cycle = payrollCycles.value.find(item => item.id === id);
+          if (cycle) refreshed[id] = applyRosterHistoryToCycle(refreshed[id], cycle);
+        });
+        cloudCycleCache.value = refreshed;
         cloudStatus.value = 'online';
       }, onErr('roster'));
+
+      fbDb.collection('roster').doc('history').onSnapshot(snap => {
+        if (snap.metadata.hasPendingWrites) return;
+        const staff = snap.exists ? snap.data().staff : null;
+        if (Array.isArray(staff)) {
+          formerStaff.value = staff;
+          const refreshed = { ...cloudCycleCache.value };
+          Object.keys(refreshed).forEach(id => {
+            const cycle = payrollCycles.value.find(item => item.id === id);
+            if (cycle) refreshed[id] = applyRosterHistoryToCycle(refreshed[id], cycle);
+          });
+          cloudCycleCache.value = refreshed;
+        }
+        cloudStatus.value = 'online';
+      }, onErr('roster history'));
 
       fbDb.collection('settings').doc('holidays').onSnapshot(snap => {
         if (snap.metadata.hasPendingWrites) return;
@@ -3710,14 +3935,28 @@ createApp({
     // Admin: ย้ายข้อมูลที่เคยแก้ไว้ใน localStorage ของเครื่องนี้ ขึ้นระบบกลาง (ทำครั้งเดียว)
     async function migrateLocalToCloud() {
       if (!CLOUD_ENABLED || !isAdmin.value) return;
-      if (!confirm('ย้ายข้อมูลที่บันทึกไว้ในเครื่องนี้ขึ้นระบบกลางหรือไม่?\n\n- ทะเบียน รปภ.ประจำ วันนักขัตฤกษ์ และรายการลดจุดรายวัน จะทับข้อมูลในระบบกลาง\n- เฉพาะแถวตารางเวรที่เคยแก้ไข/มีบันทึกลา จะถูกอัปโหลด\n- บัญชีผู้ใช้เดิมในเครื่อง (รหัสผ่านแบบเก่า) จะไม่ถูกย้าย\n- ข้อมูลในเครื่องยังอยู่เหมือนเดิม')) return;
+      if (!confirm('ย้ายข้อมูลที่บันทึกไว้ในเครื่องนี้ขึ้นระบบกลางหรือไม่?\n\n- ทะเบียน รปภ.ประจำ ประวัติพนักงานพ้นสภาพ วันนักขัตฤกษ์ และรายการลดจุดรายวัน จะทับข้อมูลในระบบกลาง\n- ประวัติลงเวลา คนลา สแปร์ และแถวตารางเวรที่เคยแก้ไขจะถูกอัปโหลด\n- บัญชีผู้ใช้เดิมในเครื่อง (รหัสผ่านแบบเก่า) จะไม่ถูกย้าย\n- ข้อมูลในเครื่องยังอยู่เหมือนเดิม')) return;
 
-      const sum = { staff: 0, holidays: 0, reductions: 0, leaves: 0, spares: 0, rows: 0, cycles: 0 };
+      const sum = { staff: 0, former: 0, attendance: 0, holidays: 0, reductions: 0, leaves: 0, spares: 0, rows: 0, cycles: 0 };
       try {
         const staff = safeParse('sws_permanent_staff', null);
         if (Array.isArray(staff) && staff.length) {
           await fbDb.collection('roster').doc('main').set({ staff: plain(staff) });
           sum.staff = staff.length;
+        }
+        const former = safeParse('sws_former_staff', []);
+        if (Array.isArray(former) && former.length) {
+          await fbDb.collection('roster').doc('history').set({ staff: plain(former) });
+          sum.former = former.length;
+        }
+        const attendance = safeParse('sws_attendance_records', {});
+        if (attendance && typeof attendance === 'object' && !Array.isArray(attendance)) {
+          for (const [key, record] of Object.entries(attendance)) {
+            const [cycleId, docKey] = key.split('|');
+            if (!cycleId || !docKey || !record) continue;
+            await fbDb.collection('attendanceRecords').doc(`${cycleId}_${docKey}`).set(plain(record));
+            sum.attendance++;
+          }
         }
         const hol = safeParse('sws_public_holidays', null);
         if (Array.isArray(hol)) {
@@ -3760,7 +3999,7 @@ createApp({
           sum.rows += changed.length;
           sum.cycles++;
         }
-        alert(`✅ ย้ายข้อมูลขึ้นระบบกลางสำเร็จ\n- รายชื่อ รปภ.ประจำ: ${sum.staff} ตำแหน่ง\n- วันนักขัตฤกษ์: ${sum.holidays} วัน\n- รายการลดจุดรายวัน: ${sum.reductions} กะ/วัน\n- บันทึกคนลา: ${sum.leaves} รายการ\n- สแปร์ที่มาปฏิบัติงาน: ${sum.spares} รายการ\n- แถวตารางเวรที่แก้ไข: ${sum.rows} แถว (${sum.cycles} รอบ)`);
+        alert(`✅ ย้ายข้อมูลขึ้นระบบกลางสำเร็จ\n- รายชื่อ รปภ.ประจำ: ${sum.staff} ตำแหน่ง\n- ประวัติพนักงานพ้นสภาพ: ${sum.former} รายการ\n- ประวัติลงเวลา: ${sum.attendance} กะ\n- วันนักขัตฤกษ์: ${sum.holidays} วัน\n- รายการลดจุดรายวัน: ${sum.reductions} กะ/วัน\n- บันทึกคนลา: ${sum.leaves} รายการ\n- สแปร์ที่มาปฏิบัติงาน: ${sum.spares} รายการ\n- แถวตารางเวรที่แก้ไข: ${sum.rows} แถว (${sum.cycles} รอบ)`);
       } catch (e) {
         cloudWriteError(e);
       }
@@ -3774,6 +4013,8 @@ createApp({
       initHolidays();
       initDailyReductions();
       initPermanentStaff();
+      initFormerStaff();
+      initAttendanceRecords();
       initLeaveRecords();
       initSpareArrivals();
       initRegularSpares();
@@ -3786,7 +4027,10 @@ createApp({
       if (typeof setInterval === 'function') setInterval(() => { nowTick.value = Date.now(); }, 60000);
     });
 
-    watch(isAdmin, () => {
+    watch(isAdmin, allowed => {
+      if (!allowed && ['schedule_print', 'permanent_roster', 'billing', 'wage_summary', 'admin_settings'].includes(currentTab.value)) {
+        currentTab.value = 'schedule';
+      }
       if (CLOUD_ENABLED) refreshWageSubscription();
     });
 
@@ -3846,6 +4090,12 @@ createApp({
       showStaffModal,
       openEditStaff,
       saveStaffModal,
+      formerStaff,
+      showFormerStaff,
+      showEndEmploymentModal,
+      endingStaff,
+      endEmploymentDate,
+      openEndEmployment,
       vacateStaff,
       publicHolidays,
       newHoliday,
@@ -3925,6 +4175,16 @@ createApp({
       signHasReviewItems,
       signReviewConfirmed,
       signReviewSignature,
+      attendanceDate,
+      attendanceShift,
+      attendanceEntries,
+      attendanceHistoryStart,
+      attendanceHistoryEnd,
+      attendanceHistoryRows,
+      attendanceBusy,
+      loadAttendanceForm,
+      saveAttendanceForm,
+      loadAttendanceHistory,
       setSignReassignment,
       confirmSignAssignments,
       printSignSheet,
