@@ -1037,6 +1037,7 @@
                   <option value="">ยังไม่จัดตำแหน่ง (คงคำเตือนไว้)</option>
                   <option v-for="target in item.options" :key="target.no" :value="target.no">{{ target.position }} · {{ target.dailywork || ('No.' + target.no) }}</option>
                 </select>
+                <button v-if="item.assigned" @click="cancelSignReassignment(item.key)" class="mt-1 text-[10px] font-semibold text-rose-700 hover:text-rose-900 underline">ยกเลิกการจัดตำแหน่งนี้</button>
                 <p v-if="item.assigned" class="text-emerald-700 mt-1">เสนอให้ลง {{ (item.options.find(o => o.no === Number(item.selectedNo)) || {}).position }} · {{ (item.options.find(o => o.no === Number(item.selectedNo)) || {}).dailywork }}</p>
                 <p v-else class="text-red-700 mt-1">ยังไม่มีตำแหน่งรองรับ หรือเลือกซ้ำกับคนอื่น</p>
               </div>
@@ -1044,6 +1045,7 @@
           </div>
           <div class="flex flex-wrap items-center gap-3">
             <button @click="confirmSignAssignments" class="bg-amber-600 hover:bg-amber-500 text-white font-bold px-3 py-2 rounded-lg text-xs">ยืนยันการจัดตำแหน่งเพื่อพิมพ์</button>
+            <button v-if="signReviewConfirmed === signReviewSignature" @click="cancelSignConfirmation" class="border border-amber-400 text-amber-900 hover:bg-amber-100 font-semibold px-3 py-2 rounded-lg text-xs">ยกเลิกการยืนยันเพื่อแก้ไข</button>
             <span v-if="signReviewConfirmed === signReviewSignature" class="text-emerald-700 text-xs font-semibold">✓ ยืนยันแล้ว — เปลี่ยนข้อมูลหรือแก้ตำแหน่งเมื่อใด ต้องยืนยันใหม่</span>
             <span v-else class="text-amber-900 text-xs">ต้องยืนยันก่อนกดพิมพ์</span>
           </div>

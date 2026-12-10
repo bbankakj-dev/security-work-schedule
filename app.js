@@ -2777,6 +2777,18 @@ createApp({
       signReviewConfirmed.value = '';
     }
 
+    // ถอนเฉพาะการยืนยันไว้ก่อน แล้วคงตำแหน่งที่เลือกเพื่อให้แก้ต่อได้
+    function cancelSignConfirmation() {
+      if (!isSupervisor.value) return;
+      signReviewConfirmed.value = '';
+    }
+
+    // ยกเลิกจุดที่เสนอในใบลงชื่อ เพื่อให้ยังเห็นคนเกินตำแหน่งและไปทำรายการสลับจุดจริงได้
+    function cancelSignReassignment(key) {
+      if (!isSupervisor.value) return;
+      signReassignments.value = { ...signReassignments.value, [key]: '' };
+      signReviewConfirmed.value = '';
+    }
     function confirmSignAssignments() {
       if (!isSupervisor.value || !signHasReviewItems.value) return;
       signReviewConfirmed.value = signReviewSignature.value;
@@ -4079,7 +4091,9 @@ createApp({
       signHasReviewItems,
       signReviewConfirmed,
       signReviewSignature,
-setSignReassignment,
+      setSignReassignment,
+      cancelSignConfirmation,
+      cancelSignReassignment,
       confirmSignAssignments,
       printSignSheet,
       printSchedule,
