@@ -879,12 +879,17 @@ createApp({
 
     function openEditStaff(staff) {
       editingStaff.value = JSON.parse(JSON.stringify(staff));
+      if (editingStaff.value.isVacant && !editingStaff.value.startDate) editingStaff.value.startDate = fmtDate(new Date());
       showStaffModal.value = true;
     }
 
     function saveStaffModal() {
       if (!editingStaff.value.code || !editingStaff.value.name) {
         alert('⚠️ กรุณากรอกรหัสพนักงาน และชื่อ-สกุล');
+        return;
+      }
+      if (!editingStaff.value.startDate) {
+        alert('⚠️ กรุณาระบุวันที่เริ่มงาน เพื่อให้ระบบไม่นับวันก่อนเริ่มงาน');
         return;
       }
       const idx = permanentStaff.value.findIndex(s => s.no === editingStaff.value.no);
@@ -951,14 +956,22 @@ createApp({
 
     // ซิงก์ ตำแหน่ง/รหัส/ชื่อ/สถานะว่าง จากทะเบียน รปภ.ประจำ ลงในแถวตารางเวร
     function syncRowsWithRoster(rows) {
+      const cycleDays = getCycleDays(currentCycle.value);
+      const cycleStartDate = cycleDays[0]?.dateString || '';
+      const cycleEndDate = cycleDays[cycleDays.length - 1]?.dateString || cycleStartDate;
       permanentStaff.value.forEach(p => {
         const row = rows.find(s => s.no === p.no);
-        if (row) {
-          row.position = p.position;
-          row.code = p.code;
-          row.name = p.isVacant ? `[ตำแหน่งว่าง - รอสแปร์]` : p.name;
-          row.isSpare = p.isVacant;
-        }
+        if (!row) return;
+        // ถ้าตำแหน่งถูกทำให้ว่าง ให้คงพนักงานที่มีช่วงจ้างงานทับกับรอบนี้ไว้ในตารางย้อนหลัง
+        const person = p.isVacant && cycleStartDate
+          ? staffForCycleRange(p, cycleStartDate, cycleEndDate)
+          : p;
+        row.position = p.position;
+        row.code = person.isVacant ? '' : (person.code || '');
+        row.name = person.isVacant ? `[ตำแหน่งว่าง - รอสแปร์]` : person.name;
+        row.startDate = person.isVacant ? '' : (person.startDate || '');
+        row.endDate = person.isVacant ? '' : (person.endDate || '');
+        row.isSpare = !!person.isVacant;
       });
     }
 
@@ -974,22 +987,37 @@ createApp({
       if (!slot.isVacant && slot.startDate && slot.startDate <= dateString) candidates.push(slot);
       candidates.sort((a, b) => String(b.startDate || '').localeCompare(String(a.startDate || '')));
       if (candidates.length) return candidates[0];
-      if (slot.isVacant || (slot.startDate && slot.startDate > dateString)) return { ...slot, isVacant: true, name: '', code: '', startDate: '' };
+      if (slot.isVacant || (slot.startDate && slot.startDate > dateString)) return { ...slot, isVacant: true, name: '', code: '', startDate: '', endDate: '' };
       return slot;
     }
 
+    // หากตำแหน่งว่าง ณ วันแรกของรอบ แต่มีการบรรจุพนักงานระหว่างรอบ ให้ผูกพนักงานกับแถวนั้น
+    // แล้วใช้ startDate/endDate จำกัดวันที่นับกะ
+    function staffForCycleRange(slot, startDate, endDate) {
+      const atStart = staffForCycleSlot(slot, startDate);
+      if (!atStart.isVacant) return atStart;
+      const candidates = formerStaff.value.filter(person => Number(person.no) === Number(slot.no)
+        && person.startDate && person.startDate > startDate && person.startDate <= endDate
+        && (!person.endDate || person.endDate >= startDate));
+      if (!slot.isVacant && slot.startDate && slot.startDate > startDate && slot.startDate <= endDate) candidates.push(slot);
+      candidates.sort((a, b) => String(a.startDate || '').localeCompare(String(b.startDate || '')));
+      return candidates[0] || atStart;
+    }
     function applyRosterHistoryToCycle(rows, cycle) {
       const days = getCycleDays(cycle);
       if (!days.length) return rows;
       const snapshotDate = days[0].dateString;
+      const cycleEndDate = days[days.length - 1].dateString;
       rows.forEach(row => {
         if (row.no < 1 || row.no > 39) return;
         const slot = permanentStaff.value.find(person => Number(person.no) === Number(row.no));
         if (!slot) return;
-        const person = staffForCycleSlot(slot, snapshotDate);
+        const person = staffForCycleRange(slot, snapshotDate, cycleEndDate);
         row.position = person.position || row.position;
         row.code = person.isVacant ? '' : (person.code || '');
         row.name = person.isVacant ? '[ตำแหน่งว่าง - รอสแปร์]' : person.name;
+        row.startDate = person.isVacant ? '' : (person.startDate || '');
+        row.endDate = person.isVacant ? '' : (person.endDate || '');
         row.isSpare = !!person.isVacant;
         row.workHoursType = person.workHoursType || row.workHoursType;
       });
@@ -1193,8 +1221,11 @@ createApp({
       const cycleDays = getCycleDays(cycle);
 
       const cycleStartDate = cycleDays[0]?.dateString || fmtDate(new Date());
+      const cycleEndDate = cycleDays[cycleDays.length - 1]?.dateString || cycleStartDate;
       const rows = permanentStaff.value.map((slot, idx) => {
-        const staff = cycle.id === currentCycle.value.id ? slot : staffForCycleSlot(slot, cycleStartDate);
+        const staff = cycle.id === currentCycle.value.id
+          ? (slot.isVacant ? staffForCycleRange(slot, cycleStartDate, cycleEndDate) : slot)
+          : staffForCycleRange(slot, cycleStartDate, cycleEndDate);
         // ลำดับใน permanentStaff ตรงกับแถวใน Draft (No.1 = แถว 1 ... No.39 = แถว 39)
         const shifts = cycleDays.map(d => getPatternShift(idx, d.date));
 
@@ -1204,6 +1235,8 @@ createApp({
           position: staff.position,
           code: staff.code,
           name: staff.isVacant ? `[ตำแหน่งว่าง - รอสแปร์]` : staff.name,
+          startDate: staff.isVacant ? '' : (staff.startDate || ''),
+          endDate: staff.isVacant ? '' : (staff.endDate || ''),
           isSpare: staff.isVacant,
           workHoursType: staff.workHoursType,
           replacementName: null,
@@ -1241,8 +1274,9 @@ createApp({
       }
       const saved = safeParse(`sws_schedule_v3_${cycle.id}`, null);
       if (Array.isArray(saved) && saved.length) {
-        // รอบย้อนหลังใช้ข้อมูลบุคคลตามช่วงเวลาของรอบ ไม่ซิงก์ทับด้วยทะเบียนปัจจุบัน
+        // รอบปัจจุบันใช้ทะเบียนล่าสุด และคุมการนับย้อนหลังด้วยวันที่เริ่มงาน
         applyRosterHistoryToCycle(saved, cycle);
+        syncRowsWithRoster(saved);
         scheduleData.value = saved;
         scheduleRowsReady.value = true;
         return;
@@ -2020,6 +2054,7 @@ createApp({
     // รายการลาเป็นข้อมูลอ้างอิงร่วมสำหรับทุกหน้าที่คำนวณกะ เพื่อให้ตรงกันแม้เอกสารตารางเวรซิงก์ช้า
     function getEffectiveShift(row, dayIdx, dateString, ignoreDailyReduction = false) {
       if (!row || !Array.isArray(row.shifts)) return null;
+      if (!row.isSpare && dateString && ((row.startDate && dateString < row.startDate) || (row.endDate && dateString > row.endDate))) return null;
       if (!row.isSpare && leaveShiftIndex.value[`${row.no}|${dateString}`]) return 'L';
       const scheduledShift = row.shifts[dayIdx] ?? null;
       const reducedShift = (scheduledShift === 'D' || scheduledShift === 'PH') ? 'D' : (scheduledShift === 'N' ? 'N' : null);
@@ -3753,6 +3788,7 @@ createApp({
         const staff = snap.exists ? snap.data().staff : null;
         if (Array.isArray(staff)) {
           formerStaff.value = staff;
+          syncRowsWithRoster(scheduleData.value);
           const refreshed = { ...cloudCycleCache.value };
           Object.keys(refreshed).forEach(id => {
             const cycle = payrollCycles.value.find(item => item.id === id);
