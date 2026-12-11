@@ -64,21 +64,6 @@
       body.print-sign-mode main > section > *:not(#printableSignArea) { display: none !important; }
       body.print-sign-mode #printableSignArea { position: static !important; }
       body.print-sign-mode #printableSignArea > .sign-page:last-child { height: 275mm; max-height: 275mm; }
-      html, body.print-schedule-mode { margin: 0 !important; min-height: 0 !important; height: auto !important; background: #fff !important; }
-      body.print-schedule-mode #app { display: block !important; min-height: 0 !important; height: auto !important; max-width: none !important; overflow: visible !important; }
-      body.print-schedule-mode #app > *:not(main) { display: none !important; }
-      body.print-schedule-mode main { padding: 0 !important; margin: 0 !important; max-width: none !important; min-height: 0 !important; }
-      body.print-schedule-mode main > section > *:not(#printableScheduleArea) { display: none !important; }
-      body.print-schedule-mode #printableScheduleArea { position: static !important; width: 100% !important; border: none !important; box-shadow: none !important; padding: 0 !important; }
-      body.print-schedule-mode #printableScheduleArea > *:not([data-schedule-print-common="true"]):not([data-schedule-print-section]) { display: none !important; }
-      body.print-schedule-mode #printableScheduleArea > [data-schedule-print-section] { display: none !important; }
-      body.print-schedule-regular #printableScheduleArea > [data-schedule-print-section="regular"],
-      body.print-schedule-spare-roster #printableScheduleArea > [data-schedule-print-section="spare-roster"],
-      body.print-schedule-leaves #printableScheduleArea > [data-schedule-print-section="leaves"],
-      body.print-schedule-spare-log #printableScheduleArea > [data-schedule-print-section="spare-log"],
-      body.print-schedule-reductions #printableScheduleArea > [data-schedule-print-section="reductions"] { display: block !important; }
-      body.print-schedule-mode #printableScheduleArea .overflow-x-auto { overflow: visible !important; }
-      body.print-schedule-mode #printableScheduleArea table { font-size: 8px; }
       .no-print { display: none !important; }
     }
   </style>
@@ -238,6 +223,12 @@
                   :class="currentTab === 'permanent_roster' ? 'bg-amber-500 text-slate-950 font-bold shadow-sm' : 'text-slate-600 hover:bg-slate-100'"
                   class="px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition whitespace-nowrap shrink-0">
             👥 จัดการ รปภ.ประจำ
+          </button>
+          <button v-if="isAdmin" @click="selectTab('spare_registry')"
+                  :class="currentTab === 'spare_registry' ? 'bg-amber-500 text-slate-950 font-bold shadow-sm' : 'text-slate-600 hover:bg-slate-100'"
+                  class="px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition whitespace-nowrap shrink-0">
+            🧾 ทะเบียนสแปร์
+            <span v-if="spareDuplicateGroups.length" class="bg-rose-600 text-white text-[10px] px-1.5 py-0.2 rounded-full font-bold">{{ spareDuplicateGroups.length }}</span>
           </button>
           <button @click="selectTab('billing')" 
                   :class="currentTab === 'billing' ? 'bg-amber-500 text-slate-950 font-bold shadow-sm' : 'text-slate-600 hover:bg-slate-100'"
@@ -833,7 +824,6 @@
           <div data-schedule-print-section="regular">
             <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">1. ตารางเวรรวม และสรุปสแปร์รายวัน</h3>
             <div class="no-print flex justify-end gap-2 mb-2">
-              <button @click="printSchedule('regular')" class="px-3 py-1 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold">พิมพ์หัวข้อ 1</button>
               <button @click="exportScheduleSectionCsv('regular')" class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">Export หัวข้อ 1</button>
             </div>
             <div class="overflow-x-auto">
@@ -892,12 +882,9 @@
                 </tfoot>
               </table>
             </div>
-          </div>
-
-          <div data-schedule-print-section="spare-roster">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">2. ตารางสแปร์ที่เข้าปฏิบัติงาน</h3>
+          <div class="mt-4">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">ตารางสแปร์ที่เข้าปฏิบัติงาน</h3>
             <div class="no-print flex justify-end gap-2 mb-2">
-              <button @click="printSchedule('spare-roster')" class="px-3 py-1 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold">พิมพ์ตารางสแปร์</button>
               <button @click="exportScheduleSectionCsv('spare-roster')" class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">Export ตารางสแปร์</button>
             </div>
             <p class="text-[10px] text-slate-500 mb-2">แสดงเฉพาะวันที่มีบันทึกมาปฏิบัติงาน · D = กะเช้า · N = กะดึก · – = ไม่ได้มาปฏิบัติงาน · ช่วงวันที่เดียวกับตารางเวรด้านบน</p>
@@ -919,23 +906,23 @@
                   <tr v-if="schedSpareRoster.length === 0">
                     <td :colspan="schedPrint.days.length + 3" class="p-2 text-slate-400 border border-slate-300">ไม่มีรายการสแปร์ที่มาปฏิบัติงานในช่วงวันที่เลือก</td>
                   </tr>
-                  <tr v-for="person in schedSpareRoster" :key="person.code + '-' + person.name">
+                  <tr v-for="person in schedSpareRoster" :key="person.id">
                     <td class="p-1 border border-slate-300">{{ person.no }}</td>
                     <td class="p-1 border border-slate-300 font-mono">{{ person.code }}</td>
                     <td class="p-1 border border-slate-300 text-left font-semibold">{{ person.name }}</td>
-                    <td v-for="(shift, dIdx) in person.shifts" :key="person.code + '-' + dIdx" class="p-1 border border-slate-300 font-bold"
+                    <td v-for="(shift, dIdx) in person.shifts" :key="person.id + '-' + dIdx" class="p-1 border border-slate-300 font-bold"
                         :class="shift === 'D' ? 'bg-amber-100 text-amber-900' : (shift === 'N' ? 'bg-indigo-100 text-indigo-900' : 'text-slate-400')">{{ shift }}</td>
                   </tr>
                 </tbody>
               </table>
             </div>
           </div>
+          </div>
 
           <div data-schedule-print-section="leaves">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">3. รายการแจ้งคนลา (ขอสแปร์)</h3>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">2. รายการแจ้งคนลา (ขอสแปร์)</h3>
             <div class="no-print flex justify-end gap-2 mb-2">
-              <button @click="printSchedule('leaves')" class="px-3 py-1 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold">พิมพ์หัวข้อ 3</button>
-              <button @click="exportScheduleSectionCsv('leaves')" class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">Export หัวข้อ 3</button>
+              <button @click="exportScheduleSectionCsv('leaves')" class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">Export หัวข้อ 2</button>
             </div>
             <table class="w-full text-[11px] text-left border border-slate-300 border-collapse">
               <thead class="bg-slate-100 font-bold">
@@ -969,10 +956,9 @@
           </div>
 
           <div data-schedule-print-section="spare-log">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">4. รายการสแปร์ที่มาปฏิบัติงาน</h3>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">3. รายการสแปร์ที่มาปฏิบัติงาน</h3>
             <div class="no-print flex justify-end gap-2 mb-2">
-              <button @click="printSchedule('spare-log')" class="px-3 py-1 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold">พิมพ์รายการสแปร์</button>
-              <button @click="exportScheduleSectionCsv('spare-log')" class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">Export รายการสแปร์</button>
+              <button @click="exportScheduleSectionCsv('spare-log')" class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">Export หัวข้อ 3</button>
             </div>
             <table class="w-full text-[11px] text-left border border-slate-300 border-collapse">
               <thead class="bg-slate-100 font-bold">
@@ -1006,9 +992,8 @@
           </div>
 
           <div data-schedule-print-section="reductions">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">5. สรุปรายการลดจุดปฏิบัติงาน</h3>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">4. สรุปรายการลดจุดปฏิบัติงาน</h3>
             <div class="no-print flex justify-end gap-2 mb-2">
-              <button @click="printSchedule('reductions')" class="px-3 py-1 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold">พิมพ์สรุปลดจุด</button>
               <button @click="exportScheduleSectionCsv('reductions')" class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">Export สรุปลดจุด</button>
             </div>
             <table class="w-full text-[11px] text-left border border-slate-300 border-collapse">
@@ -1278,6 +1263,114 @@
                 <tr v-if="formerStaff.length === 0"><td colspan="7" class="p-3 text-center text-slate-400">ยังไม่มีประวัติพนักงานพ้นสภาพ</td></tr>
                 <tr v-for="person in formerStaff" :key="person.archiveId" class="hover:bg-slate-50">
                   <td class="p-2 text-center">{{ person.no }}</td><td class="p-2">{{ person.position }}</td><td class="p-2 font-mono">{{ person.code }}</td><td class="p-2 font-semibold">{{ person.name }}</td><td class="p-2 font-mono">{{ person.startDate || '-' }}</td><td class="p-2 font-mono">{{ person.endDate }}</td><td class="p-2"><span class="px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-bold">พ้นสภาพ</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================================================================== -->
+      <!-- TAB: ทะเบียนสแปร์ (Admin only)                                        -->
+      <!-- ===================================================================== -->
+      <section v-if="currentTab === 'spare_registry' && isAdmin" class="space-y-4">
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-base font-bold text-slate-800">ทะเบียนสแปร์</h2>
+            <p class="text-xs text-slate-500">ทะเบียนบุคคลกลางสำหรับเลือกตอนบันทึกสแปร์ และตรวจ/รวมประวัติที่ชื่อเหมือนแต่รหัสต่างกัน โดยข้อมูลเก่าจะไม่รวมอัตโนมัติ</p>
+          </div>
+          <div class="flex items-center gap-2 text-xs">
+            <span class="rounded-lg border bg-slate-50 px-2.5 py-1">ทะเบียน {{ sparePeople.length }} รายการ</span>
+            <button @click="migrateLegacySparePeople" :disabled="spareRegistryBusy || !sparePeopleReady || !spareArrivalsReady || !regularSparesReady"
+                    class="rounded-lg bg-sky-700 px-3 py-2 font-bold text-white disabled:opacity-50">
+              {{ spareRegistryBusy ? 'กำลังเชื่อมประวัติ…' : 'เชื่อมรายการสแปร์เก่ากับทะเบียน' }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="!sparePeopleReady || !spareArrivalsReady || !regularSparesReady" class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+          กำลังโหลดทะเบียนและประวัติสแปร์ กรุณารอสักครู่
+        </div>
+        <div class="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
+          เริ่มใช้งานครั้งแรกให้กด “เชื่อมรายการสแปร์เก่ากับทะเบียน” ก่อน ระบบจะผูกประวัติเก่าเข้ากับทะเบียนโดยใช้รหัสที่ตรงกัน ชื่อเดียวกันแต่รหัสต่างกันจะแยกไว้ให้ตรวจเอง
+        </div>
+
+        <div v-if="spareDuplicateGroups.length" class="rounded-xl border border-amber-300 bg-amber-50 p-4 space-y-2">
+          <h3 class="font-bold text-amber-950">⚠️ รายการชื่อซ้ำ/คล้ายที่ควรตรวจ ({{ spareDuplicateGroups.length }} กลุ่ม)</h3>
+          <div v-for="(group, index) in spareDuplicateGroups" :key="'duplicate-' + index" class="rounded-lg border border-amber-200 bg-white p-2">
+            <div class="font-semibold text-slate-800">{{ group[0].name }}</div>
+            <div class="mt-1 flex flex-wrap gap-1.5">
+              <span v-for="person in group" :key="person.id" class="rounded border border-amber-200 bg-amber-50 px-2 py-1">
+                {{ person.name }} · {{ person.code || 'ไม่มีรหัส' }} · {{ spareHistoryCount(person.id) }} ประวัติ
+              </span>
+            </div>
+          </div>
+          <p class="text-[10px] text-amber-800">ระบบเพียงแจ้งเตือน ไม่รวมให้เอง เพราะชื่อเดียวกันอาจเป็นคนละคน</p>
+        </div>
+
+        <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+          <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+            <h3 class="font-bold text-slate-800">{{ editingSparePersonId ? 'แก้ไขทะเบียนสแปร์' : 'เพิ่มทะเบียนสแปร์' }}</h3>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label class="text-xs text-slate-600">รหัส (ถ้ามี)
+                <input v-model="sparePersonForm.code" class="mt-1 w-full rounded border p-2 font-mono" placeholder="รหัสประจำตัว">
+              </label>
+              <label class="text-xs text-slate-600">ชื่อ-สกุล
+                <input v-model="sparePersonForm.name" class="mt-1 w-full rounded border p-2" placeholder="ชื่อ-สกุลตามเอกสาร">
+              </label>
+            </div>
+            <div class="flex gap-2">
+              <button @click="saveSparePerson" class="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white">{{ editingSparePersonId ? 'บันทึกการแก้ไขและปรับประวัติ' : 'เพิ่มทะเบียน' }}</button>
+              <button v-if="editingSparePersonId" @click="cancelSparePersonEdit" class="rounded-lg border px-3 py-2 text-xs font-semibold">ยกเลิก</button>
+              <button v-else @click="openNewSparePerson" class="rounded-lg border px-3 py-2 text-xs font-semibold">ล้างช่อง</button>
+            </div>
+            <p v-if="editingSparePersonId" class="text-[10px] text-slate-500">การแก้รหัส/ชื่อจะปรับรายการมาทำงานที่ผูกกับทะเบียนนี้ และเก็บค่าเดิมไว้ใน aliases</p>
+          </div>
+
+          <div class="rounded-xl border border-rose-200 bg-rose-50 p-4 shadow-sm space-y-3">
+            <h3 class="font-bold text-rose-950">รวมประวัติเมื่อยืนยันว่าเป็นบุคคลเดียวกัน</h3>
+            <p v-if="unlinkedSpareCount" class="rounded border border-amber-300 bg-amber-100 p-2 text-[10px] text-amber-900">ยังมีประวัติเก่าไม่ผูกทะเบียน {{ unlinkedSpareCount }} รายการ กรุณาเชื่อมประวัติก่อนรวม</p>
+            <label class="block text-xs text-slate-700">ทะเบียนต้นทาง (รายการซ้ำ)
+              <select v-model="spareMergeSourceId" class="mt-1 w-full rounded border bg-white p-2">
+                <option value="">— เลือกทะเบียนที่จะยุบ —</option>
+                <option v-for="person in filteredSparePeople" :key="'src-' + person.id" :value="person.id">{{ person.name }} ({{ person.code || 'ไม่มีรหัส' }}) · {{ spareHistoryCount(person.id) }} ประวัติ</option>
+              </select>
+            </label>
+            <label class="block text-xs text-slate-700">ทะเบียนหลัก (คงไว้)
+              <select v-model="spareMergeTargetId" class="mt-1 w-full rounded border bg-white p-2">
+                <option value="">— เลือกทะเบียนหลัก —</option>
+                <option v-for="person in activeSparePeople.filter(p => p.id !== spareMergeSourceId)" :key="'dst-' + person.id" :value="person.id">{{ person.name }} ({{ person.code || 'ไม่มีรหัส' }}) · {{ spareHistoryCount(person.id) }} ประวัติ</option>
+              </select>
+            </label>
+            <button @click="mergeSparePeople" :disabled="!spareMergeSourceId || !spareMergeTargetId || unlinkedSpareCount > 0"
+                    class="rounded-lg bg-rose-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">ตรวจยอดและยืนยันรวมประวัติ</button>
+            <p class="text-[10px] text-rose-800">ก่อนยืนยัน ระบบแสดงจำนวนรายการและเตือนหากประวัติรวมพบยอด GDDL เกิน ค่าเดิมจะถูกเก็บในประวัติการรวม</p>
+          </div>
+        </div>
+
+        <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b bg-slate-50 p-3">
+            <h3 class="text-sm font-bold">รายชื่อทะเบียนและประวัติ</h3>
+            <input v-model="sparePersonSearch" class="rounded border bg-white px-2 py-1 text-xs" placeholder="ค้นชื่อหรือรหัส">
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-slate-900 text-white"><tr>
+                <th class="p-2">สถานะ</th><th class="p-2">รหัสหลัก</th><th class="p-2">ชื่อ-สกุล</th><th class="p-2">ประวัติมาทำงาน</th><th class="p-2">ชื่อ/รหัสเดิม</th><th class="p-2">จัดการ</th>
+              </tr></thead>
+              <tbody class="divide-y divide-slate-100">
+                <tr v-if="!sparePeople.length"><td colspan="6" class="p-4 text-center text-slate-400">ยังไม่มีทะเบียน กดเชื่อมรายการเก่าหรือเพิ่มทะเบียนใหม่</td></tr>
+                <tr v-for="person in sparePeople.filter(p => !sparePersonSearch || (p.name + ' ' + (p.code || '')).toLowerCase().includes(sparePersonSearch.toLowerCase()))" :key="person.id">
+                  <td class="p-2"><span class="rounded px-2 py-0.5 font-bold" :class="person.status === 'MERGED' ? 'bg-slate-200 text-slate-600' : (person.status === 'INACTIVE' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800')">{{ person.status === 'MERGED' ? 'รวมเข้า ' + person.mergedInto : (person.status === 'INACTIVE' ? 'ไม่ใช้งาน' : 'ใช้งาน') }}</span></td>
+                  <td class="p-2 font-mono">{{ person.code || '-' }}</td>
+                  <td class="p-2 font-bold">{{ person.name }}</td>
+                  <td class="p-2">{{ spareHistoryCount(person.id) }}</td>
+                  <td class="p-2 text-[10px] text-slate-500">{{ (person.aliases || []).map(a => (a.name || '-') + ' (' + (a.code || 'ไม่มีรหัส') + ')').join(' · ') || '-' }}</td>
+                  <td class="p-2 whitespace-nowrap space-x-2">
+                    <button v-if="person.status !== 'MERGED'" @click="editSparePerson(person)" class="text-amber-700 underline">แก้ไข</button>
+                    <button v-if="person.status === 'ACTIVE'" @click="setSparePersonActive(person, false)" class="text-rose-700 underline">ปิดใช้</button>
+                    <button v-else-if="person.status === 'INACTIVE'" @click="setSparePersonActive(person, true)" class="text-emerald-700 underline">เปิดใช้</button>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -2099,52 +2192,15 @@
     <div v-if="showSpareModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
       <div class="bg-white rounded-2xl p-6 max-w-md w-full shadow-2xl border border-slate-200">
         <h3 class="font-bold text-slate-900 text-base mb-1">{{ editingSpareArrivalId ? 'แก้ไขรายการสแปร์ที่มาปฏิบัติงาน' : 'บันทึกสแปร์ที่มาปฏิบัติงาน' }}</h3>
-        <p class="text-xs text-slate-500 mb-3">ระบุกะและชื่อสแปร์ที่มาจริง (แทนเฉพาะกะนั้นของวันนั้น ไม่ต้องระบุว่าแทนใคร) · ถ้าเป็นคนประจำคนใหม่ ให้ไปบรรจุที่แท็บ "จัดการ รปภ.ประจำ" ชื่อจะขึ้นในตารางทุกวัน</p>
+        <p class="text-xs text-slate-500 mb-3">เลือกสแปร์จากทะเบียน หรือกรอกรายชื่อใหม่ ระบบจะผูกประวัติไว้กับบุคคลเดียวกันเพื่อใช้สรุป GDDL และรายงานย้อนหลัง</p>
 
-        <!-- สแปร์ประจำ: เลือกจากรายการที่บันทึกไว้ -->
-        <div v-if="regularSpares.length" class="mb-3 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
-          <p class="text-[10px] font-bold text-amber-800 mb-1.5">⭐ สแปร์ประจำ — กดเลือกเพื่อกรอกอัตโนมัติ</p>
-          <div class="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
-            <button v-for="(sp, i) in regularSpares" :key="i"
-                    @click="pickRegularSpare(sp)"
-                    class="text-[11px] bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 font-semibold px-2 py-1 rounded-lg transition">
-              {{ sp.name }}<span v-if="sp.code" class="text-amber-500 font-normal ml-1">({{ sp.code }})</span>
-            </button>
-          </div>
-        </div>
-        <div v-else class="mb-3 bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-[10px] text-slate-400">
-          ยังไม่มีสแปร์ประจำบันทึกไว้ (Admin สามารถเพิ่มได้ด้านล่าง)
-        </div>
-
-        <!-- Admin: จัดการสแปร์ประจำ -->
-        <div v-if="isAdmin" class="mb-3">
-          <button @click="showRegularSpareMgr = !showRegularSpareMgr"
-                  class="text-[11px] text-amber-700 underline hover:text-amber-900">
-            {{ showRegularSpareMgr ? '▲ ซ่อนการจัดการสแปร์ประจำ' : '▼ จัดการรายชื่อสแปร์ประจำ (เพิ่ม/ลบ)' }}
-          </button>
-          <div v-if="showRegularSpareMgr" class="mt-2 p-2.5 border border-amber-200 bg-amber-50/60 rounded-xl space-y-2">
-            <div class="flex gap-1.5 items-end">
-              <div class="flex-1">
-                <label class="text-[10px] text-slate-600 block">รหัส (ถ้ามี):</label>
-                <input v-model="regularSpareForm.code" placeholder="เช่น SP01" class="w-full bg-white border rounded p-1 text-xs font-mono">
-              </div>
-              <div class="flex-[2]">
-                <label class="text-[10px] text-slate-600 block">ชื่อ - สกุล: <span class="text-red-500">*</span></label>
-                <input v-model="regularSpareForm.name" placeholder="ชื่อ สกุล" class="w-full bg-white border rounded p-1 text-xs font-bold">
-              </div>
-              <button @click="addRegularSpare"
-                      class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-2.5 py-1 rounded-lg text-xs whitespace-nowrap">
-                + เพิ่ม
-              </button>
-            </div>
-            <div v-if="regularSpares.length" class="space-y-1 max-h-24 overflow-y-auto">
-              <div v-for="(sp, i) in regularSpares" :key="i"
-                   class="flex items-center justify-between bg-white border border-amber-200 rounded px-2 py-0.5 text-xs">
-                <span class="font-semibold">{{ sp.name }}<span v-if="sp.code" class="text-slate-400 font-normal ml-1">({{ sp.code }})</span></span>
-                <button @click="removeRegularSpare(i)" class="text-red-500 hover:text-red-700 ml-2 font-bold">✕</button>
-              </div>
-            </div>
-          </div>
+        <div class="mb-3 rounded-xl border border-sky-200 bg-sky-50 p-2.5">
+          <label class="block text-[10px] font-semibold text-sky-900">เลือกจากทะเบียนสแปร์ (ไม่เลือก = เพิ่ม/กรอกชื่อใหม่)</label>
+          <select v-model="spareForm.personId" @change="onSparePersonChange" class="mt-1 w-full rounded border bg-white p-2 text-xs">
+            <option value="">— เพิ่ม/กรอกชื่อสแปร์ใหม่ —</option>
+            <option v-for="person in activeSparePeople" :key="person.id" :value="person.id">{{ person.name }} ({{ person.code || 'ไม่มีรหัส' }})</option>
+          </select>
+          <p v-if="!sparePeopleReady" class="mt-1 text-[10px] text-amber-800">กำลังโหลดทะเบียนสแปร์</p>
         </div>
 
         <div class="space-y-3 text-xs mb-4">
@@ -2179,11 +2235,11 @@
             <div class="grid grid-cols-2 gap-2">
               <div>
                 <label class="text-[10px] text-slate-600 block">รหัส (ถ้ามี):</label>
-                <input type="text" v-model="spareForm.code" placeholder="เช่น SP01" class="w-full bg-white border rounded p-1 font-mono font-bold">
+                <input type="text" v-model="spareForm.code" :disabled="!!spareForm.personId" placeholder="เช่น SP01" class="w-full bg-white border rounded p-1 font-mono font-bold disabled:bg-slate-100">
               </div>
               <div>
                 <label class="text-[10px] text-slate-600 block">ชื่อ - สกุล สแปร์:</label>
-                <input type="text" v-model="spareForm.name" placeholder="ชื่อ สกุล" class="w-full bg-white border rounded p-1 font-bold">
+                <input type="text" v-model="spareForm.name" :disabled="!!spareForm.personId" placeholder="ชื่อ สกุล" class="w-full bg-white border rounded p-1 font-bold disabled:bg-slate-100">
               </div>
             </div>
             <div>

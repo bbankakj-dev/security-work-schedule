@@ -1650,17 +1650,268 @@ createApp({
     // สแปร์ประจำ (รายชื่อที่มาบ่อยๆ เพื่อเลือกกรอกฟอร์มได้เลย)
     // =========================================================================
     const regularSpares = ref([]);
+    const regularSparesReady = ref(!CLOUD_ENABLED);
     const showRegularSpareMgr = ref(false);
     const regularSpareForm = ref({ code: '', name: '' });
+    const sparePeople = ref([]);
+    const sparePeopleReady = ref(!CLOUD_ENABLED);
+    const sparePersonForm = ref({ code: '', name: '' });
+    const editingSparePersonId = ref(null);
+    const sparePersonSearch = ref('');
+    const spareMergeSourceId = ref('');
+    const spareMergeTargetId = ref('');
+    const spareRegistryBusy = ref(false);
+
+    function normalizeSpareName(name) {
+      return String(name || '').trim().toLowerCase().replace(/[\s.\-_/()]+/g, '');
+    }
+    function normalizeSpareCode(code) {
+      return String(code || '').trim().toUpperCase().replace(/\s+/g, '');
+    }
+    function spareNamesLikelySame(first, second) {
+      const a = Array.from(normalizeSpareName(first)), b = Array.from(normalizeSpareName(second));
+      if (!a.length || !b.length) return false;
+      if (a.join('') === b.join('')) return true;
+      if (Math.min(a.length, b.length) < 8 || Math.abs(a.length - b.length) > 1) return false;
+      let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+      for (let i = 1; i <= a.length; i++) {
+        const row = [i];
+        for (let j = 1; j <= b.length; j++) row[j] = Math.min(row[j - 1] + 1, prev[j] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        prev = row;
+      }
+      return prev[b.length] <= 1;
+    }
+    function createSparePerson(code, name, extra = {}) {
+      const now = new Date().toISOString();
+      return {
+        id: 'sp-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+        code: String(code || '').trim(), name: String(name || '').trim(), status: 'ACTIVE',
+        aliases: [], createdAt: now, updatedAt: now,
+        createdBy: currentUser.value ? currentUser.value.name : 'Supervisor', ...extra
+      };
+    }
+    const activeSparePeople = computed(() => sparePeople.value
+      .filter(p => p.status !== 'MERGED' && p.status !== 'INACTIVE')
+      .slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'th')));
+    const filteredSparePeople = computed(() => {
+      const q = normalizeSpareName(sparePersonSearch.value);
+      const codeQuery = normalizeSpareCode(sparePersonSearch.value);
+      return sparePeople.value.filter(p => p.status !== 'MERGED'
+        && (!q || normalizeSpareName(p.name).includes(q) || normalizeSpareCode(p.code).includes(codeQuery)))
+        .slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'th'));
+    });
+    const spareDuplicateGroups = computed(() => {
+      const people = sparePeople.value.filter(p => p.status !== 'MERGED');
+      const parents = people.map((_, i) => i);
+      const find = i => parents[i] === i ? i : (parents[i] = find(parents[i]));
+      const join = (a, b) => { const ra = find(a), rb = find(b); if (ra !== rb) parents[rb] = ra; };
+      for (let i = 0; i < people.length; i++) for (let j = i + 1; j < people.length; j++) {
+        const sameCode = normalizeSpareCode(people[i].code) && normalizeSpareCode(people[i].code) === normalizeSpareCode(people[j].code);
+        if (sameCode || spareNamesLikelySame(people[i].name, people[j].name)) join(i, j);
+      }
+      const groups = new Map();
+      people.forEach((person, i) => {
+        const root = find(i);
+        if (!groups.has(root)) groups.set(root, []);
+        groups.get(root).push(person);
+      });
+      return [...groups.values()].filter(group => group.length > 1);
+    });
+    const unlinkedSpareCount = computed(() => spareArrivals.value.filter(r => r.name && !r.personId).length);
+    function initSparePeople() {
+      if (CLOUD_ENABLED) { sparePeople.value = []; sparePeopleReady.value = false; return; }
+      const saved = safeParse('sws_spare_people', []);
+      sparePeople.value = Array.isArray(saved) ? saved : [];
+      sparePeopleReady.value = true;
+    }
+    function persistSparePeople() {
+      if (CLOUD_ENABLED) return commitOps(sparePeople.value.map(p =>
+        batch => batch.set(fbDb.collection('sparePeople').doc(String(p.id)), plain(p))));
+      localStorage.setItem('sws_spare_people', JSON.stringify(sparePeople.value));
+      return Promise.resolve();
+    }
+    async function saveSparePersonRecord(person) {
+      if (CLOUD_ENABLED) return fbDb.collection('sparePeople').doc(String(person.id)).set(plain(person));
+      localStorage.setItem('sws_spare_people', JSON.stringify(sparePeople.value));
+    }
+    function openNewSparePerson() {
+      editingSparePersonId.value = null;
+      sparePersonForm.value = { code: '', name: '' };
+    }
+    function editSparePerson(person) {
+      if (!isAdmin.value || person.status === 'MERGED') return;
+      editingSparePersonId.value = person.id;
+      sparePersonForm.value = { code: person.code || '', name: person.name || '' };
+    }
+    function cancelSparePersonEdit() {
+      editingSparePersonId.value = null;
+      sparePersonForm.value = { code: '', name: '' };
+    }
+    async function saveSparePerson() {
+      if (!isAdmin.value) return;
+      const code = String(sparePersonForm.value.code || '').trim();
+      const name = String(sparePersonForm.value.name || '').trim();
+      if (!name) { alert('⚠️ กรุณากรอกชื่อ-สกุลสแปร์'); return; }
+      const duplicate = activeSparePeople.value.find(p => p.id !== editingSparePersonId.value
+        && normalizeSpareCode(p.code) === normalizeSpareCode(code)
+        && normalizeSpareName(p.name) === normalizeSpareName(name));
+      if (duplicate) { alert('⚠️ มีทะเบียนข้อมูลเดียวกันอยู่แล้ว: ' + duplicate.name + ' (' + (duplicate.code || 'ไม่มีรหัส') + ')'); return; }
+      const now = new Date().toISOString();
+      if (editingSparePersonId.value) {
+        const old = sparePeople.value.find(p => p.id === editingSparePersonId.value);
+        if (!old) return;
+        const aliases = [...(old.aliases || [])];
+        if (old.code !== code || old.name !== name) aliases.push({ code: old.code || '', name: old.name || '', changedAt: now });
+        const updated = { ...old, code, name, aliases, updatedAt: now, updatedBy: currentUser.value?.name || 'Admin' };
+        const records = spareArrivals.value.filter(r => r.personId === old.id).map(r => ({
+          ...r, code, name, updatedAt: now, updatedBy: currentUser.value?.name || 'Admin',
+          identityChange: { previousCode: r.code || '', previousName: r.name || '', at: now }
+        }));
+        try {
+          if (CLOUD_ENABLED) {
+            await commitOpsSequential([
+              ...records.map(r => batch => batch.set(fbDb.collection('spareArrivals').doc(String(r.id)), plain(r))),
+              batch => batch.set(fbDb.collection('sparePeople').doc(String(updated.id)), plain(updated))
+            ]);
+          } else {
+            const idx = sparePeople.value.findIndex(p => p.id === old.id); sparePeople.value[idx] = updated;
+            records.forEach(r => { const i = spareArrivals.value.findIndex(x => x.id === r.id); if (i >= 0) spareArrivals.value[i] = r; });
+            localStorage.setItem('sws_spare_people', JSON.stringify(sparePeople.value)); saveSpareArrivals();
+          }
+          if (CLOUD_ENABLED) {
+            const idx = sparePeople.value.findIndex(p => p.id === old.id); if (idx >= 0) sparePeople.value[idx] = updated;
+            records.forEach(r => { const i = spareArrivals.value.findIndex(x => x.id === r.id); if (i >= 0) spareArrivals.value[i] = r; });
+          }
+          regularSpares.value = regularSpares.value.map(p => p.personId === old.id ? { ...p, code, name } : p);
+          saveRegularSpares();
+        } catch (e) { cloudWriteError(e); return; }
+      } else {
+        const sameName = activeSparePeople.value.filter(p => spareNamesLikelySame(p.name, name));
+        if (sameName.length && !confirm('พบชื่อเหมือน/ใกล้เคียงในทะเบียน: '
+          + sameName.map(p => p.name + ' (' + (p.code || 'ไม่มีรหัส') + ')').join(', ')
+          + '\n\nยืนยันว่าเป็นคนละคนและเพิ่มทะเบียนใหม่หรือไม่?')) return;
+        const person = createSparePerson(code, name);
+        try {
+          if (CLOUD_ENABLED) await fbDb.collection('sparePeople').doc(person.id).set(plain(person));
+          sparePeople.value.push(person);
+          if (!CLOUD_ENABLED) localStorage.setItem('sws_spare_people', JSON.stringify(sparePeople.value));
+        } catch (e) { cloudWriteError(e); return; }
+      }
+      cancelSparePersonEdit();
+    }
+    function setSparePersonActive(person, active) {
+      if (!isAdmin.value || !person || person.status === 'MERGED') return;
+      const updated = { ...person, status: active ? 'ACTIVE' : 'INACTIVE', updatedAt: new Date().toISOString(), updatedBy: currentUser.value?.name || 'Admin' };
+      const i = sparePeople.value.findIndex(p => p.id === person.id);
+      if (i < 0) return;
+      sparePeople.value[i] = updated;
+      if (!active) {
+        regularSpares.value = regularSpares.value.filter(p => p.personId !== person.id);
+        saveRegularSpares();
+      }
+      saveSparePersonRecord(updated).catch(cloudWriteError);
+    }
+
+    async function migrateLegacySparePeople() {
+      if (!isAdmin.value || !sparePeopleReady.value || !spareArrivalsReady.value || !regularSparesReady.value || spareRegistryBusy.value) return;
+      const arrivals = spareArrivals.value.map(r => ({ ...r }));
+      const people = sparePeople.value.map(p => ({ ...p }));
+      const personFor = (code, name, stableId) => {
+        const codeKey = normalizeSpareCode(code), nameKey = normalizeSpareName(name);
+        let person = codeKey ? people.find(p => p.status !== 'MERGED' && normalizeSpareCode(p.code) === codeKey
+          && normalizeSpareName(p.name) === nameKey) : null;
+        if (!person) { person = createSparePerson(code, name, { id: stableId, migrationSource: 'legacy' }); people.push(person); }
+        return person;
+      };
+      arrivals.forEach(r => {
+        if (r.personId && !people.some(p => p.id === r.personId)) {
+          people.push(createSparePerson(r.code, r.name, { id: r.personId, migrationSource: 'legacy-recovery' }));
+        } else if (r.name && !r.personId) {
+          const stableId = 'sp-legacy-arrival-' + String(r.id || '').replace(/[^A-Za-z0-9_-]/g, '_');
+          r.personId = personFor(r.code, r.name, stableId).id;
+        }
+      });
+      const regular = regularSpares.value.map(s => ({ ...s }));
+      regular.forEach((s, index) => {
+        if (s.personId && !people.some(p => p.id === s.personId)) {
+          people.push(createSparePerson(s.code, s.name, { id: s.personId, migrationSource: 'legacy-recovery' }));
+        } else if (s.name && !s.personId) s.personId = personFor(s.code, s.name, 'sp-legacy-regular-' + index).id;
+      });
+      spareRegistryBusy.value = true;
+      try {
+        if (CLOUD_ENABLED) {
+          const ops = people.map(p => batch => batch.set(fbDb.collection('sparePeople').doc(String(p.id)), plain(p)));
+          arrivals.forEach((r, i) => { if (r.personId !== spareArrivals.value[i]?.personId) ops.push(batch => batch.set(fbDb.collection('spareArrivals').doc(String(r.id)), plain(r))); });
+          await commitOpsSequential(ops);
+          if (regular.length) await fbDb.collection('settings').doc('regular_spares').set({ list: plain(regular) });
+        } else {
+          localStorage.setItem('sws_spare_people', JSON.stringify(people));
+          localStorage.setItem('sws_spare_arrivals', JSON.stringify(arrivals));
+          localStorage.setItem('sws_regular_spares', JSON.stringify(regular));
+        }
+        sparePeople.value = people; spareArrivals.value = arrivals; regularSpares.value = regular;
+        alert('✅ เชื่อมประวัติเดิมกับทะเบียนสแปร์แล้ว\n- ทะเบียน ' + people.length + ' รายการ\n- ประวัติมาปฏิบัติงาน ' + arrivals.filter(r => r.personId).length + ' รายการ\n\nชื่อเดียวกันแต่รหัสต่างกันยังแยกไว้ให้ Admin ตรวจสอบก่อนรวม');
+      } catch (e) { cloudWriteError(e); }
+      finally { spareRegistryBusy.value = false; }
+    }
+    async function mergeSparePeople() {
+      if (!isAdmin.value) return;
+      if (unlinkedSpareCount.value) {
+        alert('⚠️ กรุณาเชื่อมรายการสแปร์เก่ากับทะเบียนก่อน เพื่อให้ระบบนับรายการที่จะได้รับผลกระทบได้ครบ');
+        return;
+      }
+      const source = sparePeople.value.find(p => p.id === spareMergeSourceId.value);
+      const target = sparePeople.value.find(p => p.id === spareMergeTargetId.value);
+      if (!source || !target || source.id === target.id || target.status === 'MERGED') {
+        alert('⚠️ กรุณาเลือกทะเบียนต้นทางและทะเบียนหลักให้ถูกต้อง'); return;
+      }
+      const affected = spareArrivals.value.filter(r => r.personId === source.id || (!r.personId && sparePersonMatches(r, source)));
+      const dates = spareArrivals.value.filter(r => r.personId === source.id || r.personId === target.id
+        || (!r.personId && (sparePersonMatches(r, source) || sparePersonMatches(r, target)))).map(r => r.date).filter(Boolean).sort();
+      const combined = dates.length ? getSpareWeeklyGddlStats({ ...target, date: dates[dates.length - 1], shift: 'D', positionName: 'Guard' }, null, source, false) : null;
+      const warning = combined && (combined.maxWeekDays > GDDL_MAX_WEEK_DAYS || combined.maxWeek > GDDL_MAX_WEEK_HOURS || combined.maxConsecutiveDays >= 7)
+        ? '\n\n⚠️ ประวัติรวมพบช่วงเกิน GDDL: สูงสุด ' + combined.maxWeekDays + ' วัน / ' + combined.maxWeek + ' ชม. / ติดกัน ' + combined.maxConsecutiveDays + ' วัน กรุณาตรวจสอบ' : '';
+      if (!confirm('ยืนยันรวม "' + source.name + ' (' + (source.code || 'ไม่มีรหัส') + ')" เข้าเป็น "'
+        + target.name + ' (' + (target.code || 'ไม่มีรหัส') + ')"?\n\nประวัติที่จะเปลี่ยนทะเบียน: ' + affected.length
+        + ' รายการ' + warning + '\nระบบเก็บชื่อ/รหัสเดิมใน aliases')) return;
+      const now = new Date().toISOString();
+      const updatedTarget = { ...target, aliases: [...(target.aliases || []), ...(source.aliases || []),
+        { code: source.code || '', name: source.name || '', mergedAt: now, mergedFrom: source.id }],
+        updatedAt: now, updatedBy: currentUser.value?.name || 'Admin' };
+      const archivedSource = { ...source, status: 'MERGED', mergedInto: target.id, mergedAt: now, updatedAt: now, updatedBy: currentUser.value?.name || 'Admin' };
+      const updatedRecords = affected.map(r => ({ ...r, personId: target.id, code: target.code || '', name: target.name,
+        identityMerge: { fromPersonId: source.id, fromCode: r.code || source.code || '', fromName: r.name || source.name || '', intoPersonId: target.id, at: now, by: currentUser.value?.name || 'Admin' },
+        updatedAt: now, updatedBy: currentUser.value?.name || 'Admin' }));
+      try {
+        if (CLOUD_ENABLED) {
+          await commitOpsSequential([
+            ...updatedRecords.map(r => batch => batch.set(fbDb.collection('spareArrivals').doc(String(r.id)), plain(r))),
+            batch => batch.set(fbDb.collection('sparePeople').doc(String(updatedTarget.id)), plain(updatedTarget)),
+            batch => batch.set(fbDb.collection('sparePeople').doc(String(archivedSource.id)), plain(archivedSource))
+          ]);
+        } else {
+          localStorage.setItem('sws_spare_people', JSON.stringify(sparePeople.value.map(p => p.id === target.id ? updatedTarget : (p.id === source.id ? archivedSource : p))));
+          localStorage.setItem('sws_spare_arrivals', JSON.stringify(spareArrivals.value.map(r => updatedRecords.find(u => u.id === r.id) || r)));
+        }
+        sparePeople.value = sparePeople.value.map(p => p.id === target.id ? updatedTarget : (p.id === source.id ? archivedSource : p));
+        spareArrivals.value = spareArrivals.value.map(r => updatedRecords.find(u => u.id === r.id) || r);
+        regularSpares.value = regularSpares.value.map(p => p.personId === source.id ? { ...p, personId: target.id, code: target.code || '', name: target.name } : p);
+        saveRegularSpares();
+        spareMergeSourceId.value = ''; spareMergeTargetId.value = '';
+        alert('✅ รวมประวัติแล้ว ' + updatedRecords.length + ' รายการ ชื่อ/รหัสเดิมยังดูได้ใน aliases');
+      } catch (e) { cloudWriteError(e); }
+    }
 
     function initRegularSpares() {
       if (CLOUD_ENABLED) {
         // ระบบกลาง: โหลดจาก Firestore ผ่าน startCloudListeners (listener เพิ่มด้านล่าง)
         regularSpares.value = [];
+        regularSparesReady.value = false;
         return;
       }
       const saved = safeParse('sws_regular_spares', []);
       regularSpares.value = Array.isArray(saved) ? saved : [];
+      regularSparesReady.value = true;
     }
 
     function saveRegularSpares() {
@@ -1671,7 +1922,7 @@ createApp({
       localStorage.setItem('sws_regular_spares', JSON.stringify(regularSpares.value));
     }
 
-    function addRegularSpare() {
+    async function addRegularSpare() {
       const code = regularSpareForm.value.code.trim();
       const name = regularSpareForm.value.name.trim();
       if (!name) { alert('⚠️ กรุณากรอกชื่อ-สกุลสแปร์ประจำ'); return; }
@@ -1679,7 +1930,19 @@ createApp({
         alert('⚠️ มีชื่อนี้ในรายการสแปร์ประจำอยู่แล้ว');
         return;
       }
-      regularSpares.value.push({ code, name });
+      let person = code ? activeSparePeople.value.find(p => normalizeSpareCode(p.code) === normalizeSpareCode(code)
+        && normalizeSpareName(p.name) === normalizeSpareName(name)) : null;
+      if (!person) {
+        const sameName = activeSparePeople.value.filter(p => spareNamesLikelySame(p.name, name));
+        if (sameName.length && !confirm('พบชื่อเดียวกันในทะเบียนแต่รหัสต่างกัน ยืนยันว่าเป็นสแปร์อีกคนและเพิ่มแยกหรือไม่?')) return;
+        person = createSparePerson(code, name);
+        try {
+          if (CLOUD_ENABLED) await fbDb.collection('sparePeople').doc(person.id).set(plain(person));
+          sparePeople.value.push(person);
+          if (!CLOUD_ENABLED) localStorage.setItem('sws_spare_people', JSON.stringify(sparePeople.value));
+        } catch (e) { cloudWriteError(e); return; }
+      }
+      regularSpares.value.push({ code: person.code || code, name: person.name || name, personId: person.id });
       regularSpareForm.value = { code: '', name: '' };
       saveRegularSpares();
     }
@@ -1694,6 +1957,9 @@ createApp({
     function pickRegularSpare(sp) {
       spareForm.value.code = sp.code;
       spareForm.value.name = sp.name;
+      const registered = activeSparePeople.value.find(p => p.id === sp.personId)
+        || activeSparePeople.value.find(p => normalizeSpareCode(p.code) === normalizeSpareCode(sp.code) && normalizeSpareName(p.name) === normalizeSpareName(sp.name));
+      spareForm.value.personId = registered ? registered.id : '';
       showRegularSpareMgr.value = false;
     }
 
@@ -1713,21 +1979,37 @@ createApp({
       spareEditForm.value = { code: '', name: '' };
     }
 
-    function saveEditSpare() {
+    async function saveEditSpare() {
+      if (!isAdmin.value) return;
       const name = spareEditForm.value.name.trim();
       if (!name) { alert('⚠️ กรุณากรอกชื่อ-สกุลสแปร์'); return; }
       const idx = spareArrivals.value.findIndex(s => s.id === editingSpareId.value);
       if (idx !== -1) {
         const current = spareArrivals.value[idx];
-        const candidate = { ...current, code: spareEditForm.value.code.trim(), name };
+        const code = spareEditForm.value.code.trim();
+        let person = activeSparePeople.value.find(p => normalizeSpareCode(p.code) === normalizeSpareCode(code)
+          && normalizeSpareName(p.name) === normalizeSpareName(name));
+        let isNewPerson = false;
+        if (!person) { person = createSparePerson(code, name); isNewPerson = true; }
+        const candidate = { ...current, personId: person.id, code: person.code || code, name: person.name || name };
         const stats = getSpareWeeklyGddlStats(candidate, current.id, current);
         const previousStats = getSpareWeeklyGddlStats(current);
         if (stats.violationScore > previousStats.violationScore) {
           alert(`⚠️ แก้ไขไม่ได้: สัปดาห์ ${stats.weekStart} ถึง ${stats.weekEnd} จะเป็น ${stats.weekDays} วัน / ${stats.weekHours} ชม. (เกณฑ์ไม่เกิน ${GDDL_MAX_WEEK_DAYS} วัน และ ${GDDL_MAX_WEEK_HOURS} ชม.)`);
           return;
         }
+        try {
+          if (isNewPerson) {
+            const similar = activeSparePeople.value.filter(p => spareNamesLikelySame(p.name, name));
+            if (similar.length && !confirm('พบชื่อเดียวกันแต่รหัสต่างกัน ยืนยันว่ารายการนี้เป็นคนละบุคคลหรือไม่?')) return;
+            if (CLOUD_ENABLED) await fbDb.collection('sparePeople').doc(person.id).set(plain(person));
+            sparePeople.value.push(person);
+            if (!CLOUD_ENABLED) localStorage.setItem('sws_spare_people', JSON.stringify(sparePeople.value));
+          }
+        } catch (e) { cloudWriteError(e); return; }
         spareArrivals.value[idx].code = candidate.code;
         spareArrivals.value[idx].name = candidate.name;
+        spareArrivals.value[idx].personId = candidate.personId;
         spareArrivals.value[idx].editedAt = new Date().toISOString();
         spareArrivals.value[idx].editedBy = currentUser.value ? currentUser.value.name : 'admin';
         spareArrivals.value[idx].updatedAt = spareArrivals.value[idx].editedAt;
@@ -1743,7 +2025,7 @@ createApp({
     const spareArrivalsReady = ref(!CLOUD_ENABLED);
     const showSpareModal = ref(false);
     const editingSpareArrivalId = ref(null);
-    const spareForm = ref({ date: fmtDate(new Date()), shift: 'D', type: SPARE_TYPE, positionNo: '', code: '', name: '', note: '' });
+    const spareForm = ref({ date: fmtDate(new Date()), shift: 'D', type: SPARE_TYPE, positionNo: '', personId: '', code: '', name: '', note: '' });
     const activeStaff = computed(() => permanentStaff.value.filter(s => !s.isVacant));
 
     function initSpareArrivals() {
@@ -1791,11 +2073,14 @@ createApp({
     }
 
     function sparePersonMatches(a, b) {
+      const idA = String(a.personId || '');
+      const idB = String(b.personId || '');
+      if (idA && idB) return idA === idB;
       const codeA = String(a.code || '').trim().toUpperCase();
       const codeB = String(b.code || '').trim().toUpperCase();
       if (codeA && codeB) return codeA === codeB;
-      const nameA = String(a.name || '').trim().toLowerCase().replace(/\s+/g, '');
-      const nameB = String(b.name || '').trim().toLowerCase().replace(/\s+/g, '');
+      const nameA = normalizeSpareName(a.name);
+      const nameB = normalizeSpareName(b.name);
       return !!nameA && nameA === nameB;
     }
 
@@ -1927,24 +2212,59 @@ createApp({
     // เปิดหน้าต่างบันทึกสแปร์ (กำหนดวันที่/กะ/จุดที่เข้าแทน ล่วงหน้าได้ เช่น กดจากรายการจุดขาด)
     function openSpareModal(date, shift, positionNo) {
       editingSpareArrivalId.value = null;
-      spareForm.value = { date: date || fmtDate(new Date()), shift: shift || 'D', type: SPARE_TYPE, positionNo: positionNo || '', code: '', name: '', note: '' };
+      spareForm.value = { date: date || fmtDate(new Date()), shift: shift || 'D', type: SPARE_TYPE, positionNo: positionNo || '', personId: '', code: '', name: '', note: '' };
       showSpareModal.value = true;
     }
 
     function openEditSpareModal(record) {
       editingSpareArrivalId.value = record.id;
-      spareForm.value = { date: record.date, shift: record.shift, type: record.type || SPARE_TYPE, positionNo: record.positionNo || '', code: record.code || '', name: record.name || '', note: record.note || '' };
+      spareForm.value = { date: record.date, shift: record.shift, type: record.type || SPARE_TYPE, positionNo: record.positionNo || '', personId: record.personId || '', code: record.code || '', name: record.name || '', note: record.note || '' };
       showSpareModal.value = true;
     }
 
-    function submitSpare() {
+    function onSparePersonChange() {
+      const person = activeSparePeople.value.find(p => p.id === spareForm.value.personId);
+      if (!person) return;
+      spareForm.value.code = person.code || '';
+      spareForm.value.name = person.name || '';
+    }
+
+    async function resolveSparePerson(form, existingRecord) {
+      if (!sparePeopleReady.value) throw new Error('กำลังโหลดทะเบียนสแปร์ กรุณารอสักครู่');
+      let person = activeSparePeople.value.find(p => p.id === form.personId);
+      const code = String(form.code || '').trim(), name = String(form.name || '').trim();
+      if (!person && existingRecord?.personId) person = activeSparePeople.value.find(p => p.id === existingRecord.personId);
+      if (!person && normalizeSpareCode(code)) {
+        person = activeSparePeople.value.find(p => (normalizeSpareCode(p.code) === normalizeSpareCode(code)
+          || (p.aliases || []).some(alias => normalizeSpareCode(alias.code) === normalizeSpareCode(code)))
+          && (normalizeSpareName(p.name) === normalizeSpareName(name)
+            || (p.aliases || []).some(alias => normalizeSpareName(alias.name) === normalizeSpareName(name))));
+      }
+      if (person) return person;
+      const similar = activeSparePeople.value.filter(p => spareNamesLikelySame(p.name, name));
+      if (similar.length && !confirm('พบชื่อเดียวกันในทะเบียนแต่รหัสไม่ตรง: '
+        + similar.map(p => p.name + ' (' + (p.code || 'ไม่มีรหัส') + ')').join(', ')
+        + '\n\nถ้าเป็นคนเดิมให้ยกเลิกแล้วเลือกทะเบียนเดิมจากรายการ ถ้าเป็นคนละคนให้ยืนยันเพิ่มทะเบียนใหม่')) {
+        throw new Error('กรุณาเลือกทะเบียนเดิม หรือยืนยันว่าเป็นบุคคลคนละคน');
+      }
+      person = createSparePerson(code, name);
+      if (CLOUD_ENABLED) await fbDb.collection('sparePeople').doc(person.id).set(plain(person));
+      sparePeople.value.push(person);
+      if (!CLOUD_ENABLED) localStorage.setItem('sws_spare_people', JSON.stringify(sparePeople.value));
+      return person;
+    }
+
+    async function submitSpare() {
       if (!spareArrivalsReady.value) { alert('⏳ กำลังโหลดประวัติการทำงานของสแปร์ กรุณารอสักครู่ก่อนบันทึก'); return; }
+      if (!sparePeopleReady.value) { alert('⏳ กำลังโหลดทะเบียนสแปร์ กรุณารอสักครู่ก่อนบันทึก'); return; }
       const f = spareForm.value;
       const editRecord = editingSpareArrivalId.value ? spareArrivals.value.find(a => a.id === editingSpareArrivalId.value) : null;
       if (editingSpareArrivalId.value && !editRecord) {
         alert('⚠️ ไม่พบรายการสแปร์ที่ต้องการแก้ไข กรุณาปิดหน้าต่างแล้วเปิดใหม่');
         return;
       }
+      const selectedPerson = activeSparePeople.value.find(p => p.id === f.personId);
+      if (selectedPerson) { f.code = selectedPerson.code || ''; f.name = selectedPerson.name || ''; }
       const name = (f.name || '').trim();
       if (!name) {
         alert('⚠️ กรุณาระบุชื่อ-สกุล ของสแปร์ที่มาปฏิบัติงาน');
@@ -1987,7 +2307,8 @@ createApp({
       }
       const candidateRecord = {
         ...(editRecord || {}), date: f.date, shift: f.shift, positionName: posRow.position,
-        dailywork: targetSlot.dailywork || '', code: (f.code || '').trim(), name
+        dailywork: targetSlot.dailywork || '', personId: selectedPerson?.id || editRecord?.personId || '',
+        code: (f.code || '').trim(), name
       };
       const dup = spareArrivals.value.some(a => a.id !== (editRecord && editRecord.id) && a.date === f.date && a.shift === f.shift && sparePersonMatches(a, candidateRecord));
       if (dup) {
@@ -2020,13 +2341,18 @@ createApp({
         alert(`⚠️ ห้ามวางทับ! จุด No.${posNo} ${posRow.position} มี รปภ.ประจำ "${takenBySwap.fromGuardName}" สลับจุดมาลงอยู่แล้ว`);
         return;
       }
+      let sparePerson;
+      try { sparePerson = await resolveSparePerson(f, editRecord); }
+      catch (e) { alert('⚠️ ' + e.message); return; }
+      const finalName = sparePerson.name || name;
       if (editRecord) {
         Object.assign(editRecord, {
           date: f.date, shift: f.shift, type: SPARE_TYPE, positionNo: posNo,
+          personId: sparePerson.id,
           dailywork: targetSlot.dailywork || '',
           positionText: spotText(posRow), positionName: posRow.position,
           positionPerson: posRow.isReliefPool ? 'โควตาสแปร์' : (posRow.isSpare ? 'ตำแหน่งว่าง' : posRow.name),
-          code: (f.code || '').trim(), name, note: (f.note || '').trim(),
+          code: sparePerson.code || '', name: finalName, note: (f.note || '').trim(),
           updatedAt: new Date().toISOString(), updatedBy: currentUser.value ? currentUser.value.name : 'Supervisor'
         });
         sortSpareArrivals();
@@ -2042,12 +2368,13 @@ createApp({
         shift: f.shift,
         type: SPARE_TYPE,
         positionNo: posNo,
+        personId: sparePerson.id,
         dailywork: targetSlot.dailywork || '',
         positionText: spotText(posRow),
         positionName: posRow.position,
         positionPerson: posRow.isReliefPool ? 'โควตาสแปร์' : (posRow.isSpare ? 'ตำแหน่งว่าง' : posRow.name),
-        code: (f.code || '').trim(),
-        name,
+        code: sparePerson.code || '',
+        name: finalName,
         note: (f.note || '').trim(),
         loggedBy: currentUser.value ? currentUser.value.name : 'Supervisor',
         timestamp: new Date().toISOString()
@@ -2688,8 +3015,9 @@ createApp({
       schedSpareInRange.value.forEach(rec => {
         const code = String(rec.code || '').trim();
         const name = String(rec.name || '').trim();
-        const key = code ? `code:${code.toUpperCase()}` : `name:${name.toLowerCase().replace(/\s+/g, '')}`;
-        if (!people.has(key)) people.set(key, { code, name, shiftsByDate: new Map() });
+        const key = rec.personId ? 'person:' + rec.personId
+          : (code ? 'code:' + normalizeSpareCode(code) : 'name:' + normalizeSpareName(name));
+        if (!people.has(key)) people.set(key, { id: rec.personId || key, code, name, shiftsByDate: new Map() });
         const person = people.get(key);
         if (!person.name && name) person.name = name;
         if (!person.code && code) person.code = code;
@@ -2701,6 +3029,7 @@ createApp({
         .sort((a, b) => a.name.localeCompare(b.name, 'th'))
         .map((person, index) => ({
           no: index + 1,
+          id: person.id,
           code: person.code || '-',
           name: person.name || '-',
           shifts: schedPrint.value.days.map(day => {
@@ -2718,19 +3047,10 @@ createApp({
       })));
     }));
 
-    function printSchedule(section = '') {
+    function printSchedule() {
       if (!isAdmin.value) return;
-      document.body.classList.remove('print-schedule-regular', 'print-schedule-spare-roster', 'print-schedule-leaves', 'print-schedule-spare-log', 'print-schedule-reductions');
-      document.body.classList.toggle('print-schedule-mode', !!section);
-      if (section) document.body.classList.add(`print-schedule-${section}`);
-      const cleanup = () => {
-        document.body.classList.remove('print-schedule-mode', 'print-schedule-regular', 'print-schedule-spare-roster', 'print-schedule-leaves', 'print-schedule-spare-log', 'print-schedule-reductions');
-        window.removeEventListener('afterprint', cleanup);
-      };
-      if (section) {
-        window.addEventListener('afterprint', cleanup, { once: true });
-        window.setTimeout(cleanup, 60000);
-      }
+      document.body.classList.remove('print-schedule-mode', 'print-schedule-regular', 'print-schedule-spare-roster', 'print-schedule-leaves', 'print-schedule-spare-log', 'print-schedule-reductions');
+      window.focus();
       window.print();
     }
 
@@ -2799,20 +3119,24 @@ createApp({
           lines.push([`${label}: สแปร์ที่มา`, ...stats.map(s => s ? s[k].arrived : '')]);
           lines.push([`${label}: สถานะ`, ...stats.map(s => s && s[k].status !== 'none' ? spareStatusText(s[k]).replace(/[✓⚠️⏳]/g, '').trim() : '')]);
         });
+        lines.push([]);
+        lines.push(['ตารางสแปร์ที่เข้าปฏิบัติงาน']);
+        lines.push(['No.', 'รหัส', 'ชื่อ-สกุล', ...dayHeads]);
+        schedSpareRoster.value.forEach(r => lines.push([r.no, r.code, r.name, ...r.shifts]));
       } else if (section === 'spare-roster') {
         lines.push(['ตารางสแปร์ที่เข้าปฏิบัติงาน']);
         lines.push(['No.', 'รหัส', 'ชื่อ-สกุล', ...dayHeads]);
         schedSpareRoster.value.forEach(r => lines.push([r.no, r.code, r.name, ...r.shifts]));
       } else if (section === 'leaves') {
-        lines.push(['3. รายการแจ้งคนลา (ขอสแปร์)']);
+        lines.push(['2. รายการแจ้งคนลา (ขอสแปร์)']);
         lines.push(['วันที่', 'กะ', 'รหัส', 'ชื่อ-สกุล', 'ตำแหน่ง', 'เหตุผล', 'ผู้บันทึก', 'เวลาบันทึก', 'แก้ไขล่าสุด', 'แก้ไขโดย']);
         schedLeaveInRange.value.forEach(r => lines.push([r.date, r.shift, r.guardCode || '-', r.guardName, r.position, r.reason, r.loggedBy, formatActionTimestamp(r.timestamp), formatActionTimestamp(r.updatedAt), r.updatedBy || '']));
       } else if (section === 'spare-log') {
-        lines.push(['รายการสแปร์ที่มาปฏิบัติงาน']);
+        lines.push(['3. รายการสแปร์ที่มาปฏิบัติงาน']);
         lines.push(['วันที่', 'กะ', 'แทนจุด', 'รหัส', 'ชื่อ-สกุล', 'หมายเหตุ', 'ผู้บันทึก', 'เวลาบันทึก', 'แก้ไขล่าสุด', 'แก้ไขโดย']);
         schedSpareInRange.value.forEach(r => lines.push([r.date, r.shift, r.positionText || '-', r.code || '-', r.name, r.note || '', r.loggedBy, formatActionTimestamp(r.timestamp), formatActionTimestamp(r.updatedAt || r.editedAt), r.updatedBy || r.editedBy || '']));
       } else if (section === 'reductions') {
-        lines.push(['สรุปรายการลดจุดปฏิบัติงาน']);
+        lines.push(['4. สรุปรายการลดจุดปฏิบัติงาน']);
         lines.push(['วันที่', 'กะ', 'Dailywork', 'ตำแหน่ง', 'ผู้ปฏิบัติงาน / สถานะ']);
         schedReductionsInRange.value.forEach(r => lines.push([r.date, r.shift, r.code, r.position || '-', r.label]));
       } else return;
@@ -3839,6 +4163,10 @@ createApp({
         alert('🔒 หัวข้อ "จัดการ รปภ.ประจำ" สงวนสิทธิ์เฉพาะ Admin (Site Manager) เท่านั้น');
         return;
       }
+      if (tab === 'spare_registry' && !isAdmin.value) {
+        alert('🔒 หัวข้อ "ทะเบียนสแปร์" สงวนสิทธิ์เฉพาะ Admin (Site Manager) เท่านั้น');
+        return;
+      }
       if (tab === 'wage_summary' && !isAdmin.value) {
         alert('🔒 หัวข้อ "อัตราค่าแรง" สงวนสิทธิ์เฉพาะ Admin (Site Manager) เท่านั้น');
         return;
@@ -3898,6 +4226,15 @@ createApp({
         jobs.push(batch.commit());
       }
       return Promise.all(jobs);
+    }
+
+    async function commitOpsSequential(ops) {
+      const CHUNK = 20;
+      for (let i = 0; i < ops.length; i += CHUNK) {
+        const batch = fbDb.batch();
+        ops.slice(i, i + CHUNK).forEach(fn => fn(batch));
+        await batch.commit();
+      }
     }
 
     function cloudSaveRows(cycleId, rows) {
@@ -4048,7 +4385,15 @@ createApp({
         if (snap.metadata.hasPendingWrites) return;
         const list = snap.exists ? snap.data().list : null;
         if (Array.isArray(list)) regularSpares.value = list;
+        regularSparesReady.value = true;
       }, onErr('regular_spares'));
+
+      fbDb.collection('sparePeople').onSnapshot(snap => {
+        if (snap.metadata.hasPendingWrites) return;
+        sparePeople.value = snap.docs.map(d => d.data());
+        sparePeopleReady.value = true;
+        cloudStatus.value = 'online';
+      }, onErr('sparePeople'));
 
       fbDb.collection('positionSwaps').onSnapshot(snap => {
         if (snap.metadata.hasPendingWrites) return;
@@ -4136,6 +4481,7 @@ createApp({
       initLeaveRecords();
       initSpareArrivals();
       initRegularSpares();
+      initSparePeople();
       initPositionSwaps();
       initWageConfig();
       initSchedule();
@@ -4257,6 +4603,7 @@ createApp({
       editingSpareArrivalId,
       openSpareModal,
       openEditSpareModal,
+      onSparePersonChange,
       submitSpare,
       cancelSpare,
       spareDayStats,
@@ -4347,11 +4694,32 @@ createApp({
       handleChangePassword,
       // สแปร์ประจำ
       regularSpares,
+      regularSparesReady,
       showRegularSpareMgr,
       regularSpareForm,
       addRegularSpare,
       removeRegularSpare,
       pickRegularSpare,
+      sparePeople,
+      sparePeopleReady,
+      unlinkedSpareCount,
+      sparePersonForm,
+      editingSparePersonId,
+      sparePersonSearch,
+      spareMergeSourceId,
+      spareMergeTargetId,
+      spareRegistryBusy,
+      activeSparePeople,
+      filteredSparePeople,
+      spareDuplicateGroups,
+      openNewSparePerson,
+      editSparePerson,
+      cancelSparePersonEdit,
+      saveSparePerson,
+      setSparePersonActive,
+      migrateLegacySparePeople,
+      mergeSparePeople,
+      spareHistoryCount: (personId) => spareArrivals.value.filter(r => r.personId === personId).length,
       // สลับจุดภายในกะ (Sup / Admin)
       currentCycleLeaves,
       currentCycleSpares,
