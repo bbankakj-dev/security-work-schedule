@@ -1651,16 +1651,19 @@ createApp({
     // =========================================================================
     const regularSpares = ref([]);
     const regularSparesReady = ref(!CLOUD_ENABLED);
+    const regularSparesLoadError = ref('');
     const showRegularSpareMgr = ref(false);
     const regularSpareForm = ref({ code: '', name: '' });
     const sparePeople = ref([]);
     const sparePeopleReady = ref(!CLOUD_ENABLED);
+    const sparePeopleLoadError = ref('');
     const sparePersonForm = ref({ code: '', name: '' });
     const editingSparePersonId = ref(null);
     const sparePersonSearch = ref('');
     const spareMergeSourceId = ref('');
     const spareMergeTargetId = ref('');
     const spareRegistryBusy = ref(false);
+    const spareArrivalsLoadError = ref('');
 
     function normalizeSpareName(name) {
       return String(name || '').trim().toLowerCase().replace(/[\s.\-_/()]+/g, '');
@@ -1814,6 +1817,10 @@ createApp({
 
     async function migrateLegacySparePeople() {
       if (!isAdmin.value || !sparePeopleReady.value || !spareArrivalsReady.value || !regularSparesReady.value || spareRegistryBusy.value) return;
+      if (sparePeopleLoadError.value || spareArrivalsLoadError.value || regularSparesLoadError.value) {
+        alert('โหลดข้อมูลทะเบียนหรือประวัติสแปร์ไม่ครบ กรุณาแก้การเชื่อมต่อ/Firestore Rules แล้วโหลดหน้าใหม่ก่อนเชื่อมประวัติ');
+        return;
+      }
       const arrivals = spareArrivals.value.map(r => ({ ...r }));
       const people = sparePeople.value.map(p => ({ ...p }));
       const personFor = (code, name, stableId) => {
@@ -4318,6 +4325,20 @@ createApp({
       const onErr = what => err => {
         console.warn('อ่านข้อมูลจากระบบกลางไม่ได้: ' + what, err);
         cloudStatus.value = 'error';
+        const code = String(err && err.code || '');
+        const detail = code.includes('permission-denied')
+          ? 'Firebase ปฏิเสธสิทธิ์อ่านข้อมูล (permission-denied)'
+          : (code ? `Firebase แจ้ง ${code}` : 'เชื่อมต่อ Firebase ไม่สำเร็จ');
+        if (what === 'sparePeople') {
+          sparePeopleLoadError.value = detail + ' — ตรวจว่าได้ Publish firestore.rules ที่อนุญาตให้อ่าน /sparePeople แล้ว จากนั้นรีโหลดหน้า';
+          sparePeopleReady.value = true;
+        } else if (what === 'spareArrivals') {
+          spareArrivalsLoadError.value = detail + ' — ตรวจการเชื่อมต่อและสิทธิ์อ่าน spareArrivals แล้วรีโหลดหน้า';
+          spareArrivalsReady.value = true;
+        } else if (what === 'regular_spares') {
+          regularSparesLoadError.value = detail + ' — ตรวจการเชื่อมต่อและสิทธิ์อ่าน settings/regular_spares แล้วรีโหลดหน้า';
+          regularSparesReady.value = true;
+        }
       };
 
       fbDb.collection('roster').doc('main').onSnapshot(snap => {
@@ -4377,6 +4398,7 @@ createApp({
         if (snap.metadata.hasPendingWrites) return;
         spareArrivals.value = snap.docs.map(d => d.data());
         spareArrivalsReady.value = true;
+        spareArrivalsLoadError.value = '';
         sortSpareArrivals();
         cloudStatus.value = 'online';
       }, onErr('spareArrivals'));
@@ -4386,12 +4408,14 @@ createApp({
         const list = snap.exists ? snap.data().list : null;
         if (Array.isArray(list)) regularSpares.value = list;
         regularSparesReady.value = true;
+        regularSparesLoadError.value = '';
       }, onErr('regular_spares'));
 
       fbDb.collection('sparePeople').onSnapshot(snap => {
         if (snap.metadata.hasPendingWrites) return;
         sparePeople.value = snap.docs.map(d => d.data());
         sparePeopleReady.value = true;
+        sparePeopleLoadError.value = '';
         cloudStatus.value = 'online';
       }, onErr('sparePeople'));
 
@@ -4695,6 +4719,7 @@ createApp({
       // สแปร์ประจำ
       regularSpares,
       regularSparesReady,
+      regularSparesLoadError,
       showRegularSpareMgr,
       regularSpareForm,
       addRegularSpare,
@@ -4702,6 +4727,9 @@ createApp({
       pickRegularSpare,
       sparePeople,
       sparePeopleReady,
+      sparePeopleLoadError,
+      spareArrivalsLoadError,
+      reloadCurrentPage: () => window.location.reload(),
       unlinkedSpareCount,
       sparePersonForm,
       editingSparePersonId,
