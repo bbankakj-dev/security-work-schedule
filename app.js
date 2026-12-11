@@ -1710,6 +1710,18 @@ createApp({
         && (!q || normalizeSpareName(p.name).includes(q) || normalizeSpareCode(p.code).includes(codeQuery)))
         .slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'th'));
     });
+    function spareMergedIntoLabel(person) {
+      const target = sparePeople.value.find(p => String(p.id) === String(person?.mergedInto));
+      return target ? `${target.name} (${target.code || 'ไม่มีรหัส'})` : 'ทะเบียนหลักไม่พบ';
+    }
+    function sparePersonAliasLabels(person) {
+      const seen = new Set();
+      return (person?.aliases || []).filter(alias => {
+        const key = JSON.stringify([normalizeSpareCode(alias.code), normalizeSpareName(alias.name)]);
+        if (seen.has(key)) return false;
+        seen.add(key); return true;
+      }).map(alias => (alias.name || '-') + ' (' + (alias.code || 'ไม่มีรหัส') + ')').join(' · ') || '-';
+    }
     const spareDuplicateGroups = computed(() => {
       const people = sparePeople.value.filter(p => p.status !== 'MERGED');
       const parents = people.map((_, i) => i);
@@ -1952,8 +1964,15 @@ createApp({
           + ' รายการ' + warning + '\nระบบเก็บชื่อ/รหัสเดิมใน aliases';
       if (!confirm(confirmText)) return false;
       const now = new Date().toISOString();
-      const updatedTarget = { ...target, aliases: [...(target.aliases || []), ...(source.aliases || []),
-        { code: source.code || '', name: source.name || '', mergedAt: now, mergedFrom: source.id }],
+      const mergedAliases = [...(target.aliases || []), ...(source.aliases || []),
+        { code: source.code || '', name: source.name || '', mergedAt: now, mergedFrom: source.id }];
+      const seenAliases = new Set();
+      const aliases = mergedAliases.filter(alias => {
+        const key = JSON.stringify([normalizeSpareCode(alias.code), normalizeSpareName(alias.name)]);
+        if (seenAliases.has(key)) return false;
+        seenAliases.add(key); return true;
+      });
+      const updatedTarget = { ...target, aliases,
         updatedAt: now, updatedBy: currentUser.value?.name || 'Admin' };
       const archivedSource = { ...source, status: 'MERGED', mergedInto: target.id, mergedAt: now, updatedAt: now, updatedBy: currentUser.value?.name || 'Admin' };
       const updatedRecords = affected.map(r => ({ ...r, personId: target.id, code: target.code || '', name: target.name,
@@ -4901,6 +4920,8 @@ createApp({
       closeLegacySpareReview,
       activeSparePeople,
       filteredSparePeople,
+      spareMergedIntoLabel,
+      sparePersonAliasLabels,
       spareDuplicateGroups,
       openNewSparePerson,
       editSparePerson,

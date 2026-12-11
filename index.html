@@ -1397,11 +1397,11 @@
               <tbody class="divide-y divide-slate-100">
                 <tr v-if="!sparePeople.length"><td colspan="6" class="p-4 text-center text-slate-400">ยังไม่มีทะเบียน กดเชื่อมรายการเก่าหรือเพิ่มทะเบียนใหม่</td></tr>
                 <tr v-for="person in sparePeople.filter(p => !sparePersonSearch || (p.name + ' ' + (p.code || '')).toLowerCase().includes(sparePersonSearch.toLowerCase()))" :key="person.id">
-                  <td class="p-2"><span class="rounded px-2 py-0.5 font-bold" :class="person.status === 'MERGED' ? 'bg-slate-200 text-slate-600' : (person.status === 'INACTIVE' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800')">{{ person.status === 'MERGED' ? 'รวมเข้า ' + person.mergedInto : (person.status === 'INACTIVE' ? 'ไม่ใช้งาน' : 'ใช้งาน') }}</span></td>
+                  <td class="p-2"><span class="rounded px-2 py-0.5 font-bold" :class="person.status === 'MERGED' ? 'bg-slate-200 text-slate-600' : (person.status === 'INACTIVE' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800')">{{ person.status === 'MERGED' ? 'รวมเข้า ' + spareMergedIntoLabel(person) : (person.status === 'INACTIVE' ? 'ไม่ใช้งาน' : 'ใช้งาน') }}</span></td>
                   <td class="p-2 font-mono">{{ person.code || '-' }}</td>
                   <td class="p-2 font-bold">{{ person.name }}</td>
                   <td class="p-2">{{ spareHistoryCount(person.id) }}</td>
-                  <td class="p-2 text-[10px] text-slate-500">{{ (person.aliases || []).map(a => (a.name || '-') + ' (' + (a.code || 'ไม่มีรหัส') + ')').join(' · ') || '-' }}</td>
+                  <td class="p-2 text-[10px] text-slate-500">{{ sparePersonAliasLabels(person) }}</td>
                   <td class="p-2 whitespace-nowrap space-x-2">
                     <button v-if="person.status !== 'MERGED'" @click="editSparePerson(person)" class="text-amber-700 underline">แก้ไข</button>
                     <button v-if="person.status === 'ACTIVE'" @click="setSparePersonActive(person, false)" class="text-rose-700 underline">ปิดใช้</button>
@@ -2501,6 +2501,6 @@
   <script src="firebase-config.js"></script>
 
   <!-- Application Logic -->
-  <script src="app.js?v=20261211-spare-duplicate-merge"></script>
+  <script src="app.js?v=20261211-spare-merge-label"></script>
 </body>
 </html>
