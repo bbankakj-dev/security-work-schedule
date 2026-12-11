@@ -1665,6 +1665,7 @@ createApp({
     const spareRegistryBusy = ref(false);
     const spareArrivalsLoadError = ref('');
     const spareRegistryRetrying = ref(false);
+    const legacySpareReviewItems = ref([]);
 
     function normalizeSpareName(name) {
       return String(name || '').trim().toLowerCase().replace(/[\s.\-_/()]+/g, '');
@@ -1825,48 +1826,92 @@ createApp({
     }
 
     async function migrateLegacySparePeople() {
-      if (!isAdmin.value || !sparePeopleReady.value || !spareArrivalsReady.value || !regularSparesReady.value || spareRegistryBusy.value) return;
-      if (sparePeopleLoadError.value || spareArrivalsLoadError.value || regularSparesLoadError.value) {
-        alert('โหลดข้อมูลทะเบียนหรือประวัติสแปร์ไม่ครบ กรุณาแก้การเชื่อมต่อ/Firestore Rules แล้วโหลดหน้าใหม่ก่อนเชื่อมประวัติ');
-        return;
-      }
-      const arrivals = spareArrivals.value.map(r => ({ ...r }));
-      const people = sparePeople.value.map(p => ({ ...p }));
-      const personFor = (code, name, stableId) => {
-        const codeKey = normalizeSpareCode(code), nameKey = normalizeSpareName(name);
-        let person = codeKey ? people.find(p => p.status !== 'MERGED' && normalizeSpareCode(p.code) === codeKey
-          && normalizeSpareName(p.name) === nameKey) : null;
-        if (!person) { person = createSparePerson(code, name, { id: stableId, migrationSource: 'legacy' }); people.push(person); }
-        return person;
-      };
-      arrivals.forEach(r => {
-        if (r.personId && !people.some(p => p.id === r.personId)) {
-          people.push(createSparePerson(r.code, r.name, { id: r.personId, migrationSource: 'legacy-recovery' }));
-        } else if (r.name && !r.personId) {
-          const stableId = 'sp-legacy-arrival-' + String(r.id || '').replace(/[^A-Za-z0-9_-]/g, '_');
-          r.personId = personFor(r.code, r.name, stableId).id;
-        }
-      });
-      const regular = regularSpares.value.map(s => ({ ...s }));
-      regular.forEach((s, index) => {
-        if (s.personId && !people.some(p => p.id === s.personId)) {
-          people.push(createSparePerson(s.code, s.name, { id: s.personId, migrationSource: 'legacy-recovery' }));
-        } else if (s.name && !s.personId) s.personId = personFor(s.code, s.name, 'sp-legacy-regular-' + index).id;
-      });
+      if (!isAdmin.value || !spareArrivalsReady.value || spareRegistryBusy.value) return;
+      const approved = legacySpareReviewItems.value.filter(item => item.confirmed);
+      if (!approved.length) { alert('กรุณาตรวจและทำเครื่องหมายยืนยันอย่างน้อย 1 รายการ'); return; }
+      if (approved.some(item => !String(item.name || '').trim())) { alert('กรุณาระบุชื่อ-สกุลให้ครบในรายการที่ยืนยัน'); return; }
+
+      const registryReadable = sparePeopleReady.value && !sparePeopleLoadError.value;
+      if (!registryReadable && !confirm('ระบบอ่านทะเบียนสแปร์เดิมได้ไม่ครบ (หน้าจอแสดง ' + sparePeople.value.length + ' รายการ)\n\nจะสร้างทะเบียนจากรายการประวัติที่คุณตรวจแล้ว หากมีทะเบียนเดิมซ่อนอยู่ อาจต้องตรวจและรวมรายการซ้ำภายหลัง\n\nยืนยันดำเนินการต่อหรือไม่?')) return;
+      if (!confirm('ยืนยันสร้างทะเบียนและผูกประวัติเฉพาะรายการที่คุณทำเครื่องหมายไว้หรือไม่?\n\nระบบจะเพิ่ม personId ให้ประวัติโดยเก็บรหัสและชื่อเดิมในแต่ละรายการไว้ ไม่แก้ทับข้อมูลเดิม')) return;
+
       spareRegistryBusy.value = true;
       try {
+        const people = sparePeople.value.map(person => ({ ...person }));
+        const arrivals = spareArrivals.value.map(record => ({ ...record }));
+        const finalIdentityKey = (code, name) => JSON.stringify([
+          String(code || '').trim().toUpperCase().replace(/\s+/g, ''),
+          String(name || '').normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('th')
+        ]);
+        const groups = new Map();
+        const personByIdentity = new Map();
+        approved.forEach(item => {
+          const code = String(item.code || '').trim(), name = String(item.name || '').trim();
+          const key = finalIdentityKey(code, name);
+          if (!groups.has(key)) groups.set(key, { code, name, items: [] });
+          groups.get(key).items.push(item);
+        });
+
+        const created = [];
+        const updatesById = new Map();
+        for (const [key, group] of groups) {
+          let person = people.find(p => p.status !== 'MERGED' && finalIdentityKey(p.code, p.name) === key);
+          if (!person) {
+            const stableId = 'sp-legacy-reviewed-' + encodeURIComponent(key);
+            const aliases = group.items
+              .filter(item => finalIdentityKey(item.originalCode, item.originalName) !== key)
+              .map(item => ({ code: item.originalCode || '', name: item.originalName || '', changedAt: new Date().toISOString(), source: 'legacy-review' }));
+            person = createSparePerson(group.code, group.name, { id: stableId, migrationSource: 'legacy-review', aliases });
+            people.push(person);
+            created.push(person);
+          }
+          group.items.forEach(item => item.arrivalIds.forEach(id => {
+            const record = arrivals.find(entry => String(entry.id) === String(id));
+            if (!record || record.personId) return;
+            record.personId = person.id;
+            record.personLinkedAt = new Date().toISOString();
+            record.personLinkedBy = currentUser.value?.name || 'Admin';
+            updatesById.set(String(record.id), record);
+          }));
+          group.items.forEach(item => {
+            const sourceKey = JSON.stringify([
+              String(item.originalCode || '').trim().toUpperCase().replace(/\s+/g, ''),
+              String(item.originalName || '').normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('th')
+            ]);
+            personByIdentity.set(sourceKey, person.id);
+            personByIdentity.set(key, person.id);
+          });
+        }
+        if (!updatesById.size) { alert('รายการที่เลือกถูกผูกทะเบียนไปแล้ว กรุณาโหลดรายการใหม่'); return; }
+
+        const regularLoaded = regularSparesReady.value && !regularSparesLoadError.value;
+        const regular = regularLoaded ? regularSpares.value.map(item => {
+          const key = JSON.stringify([
+            String(item.code || '').trim().toUpperCase().replace(/\s+/g, ''),
+            String(item.name || '').normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('th')
+          ]);
+          const personId = item.personId || personByIdentity.get(key);
+          return personId && personId !== item.personId ? { ...item, personId } : item;
+        }) : null;
+        const regularChanged = regular && regular.some((item, index) => item.personId !== regularSpares.value[index]?.personId);
+
         if (CLOUD_ENABLED) {
-          const ops = people.map(p => batch => batch.set(fbDb.collection('sparePeople').doc(String(p.id)), plain(p)));
-          arrivals.forEach((r, i) => { if (r.personId !== spareArrivals.value[i]?.personId) ops.push(batch => batch.set(fbDb.collection('spareArrivals').doc(String(r.id)), plain(r))); });
+          const ops = created.map(person => batch => batch.set(fbDb.collection('sparePeople').doc(String(person.id)), plain(person)));
+          [...updatesById.values()].forEach(record => ops.push(batch => batch.set(fbDb.collection('spareArrivals').doc(String(record.id)), plain(record))));
           await commitOpsSequential(ops);
-          if (regular.length) await fbDb.collection('settings').doc('regular_spares').set({ list: plain(regular) });
+          if (regularChanged) await fbDb.collection('settings').doc('regular_spares').set({ list: plain(regular) });
         } else {
           localStorage.setItem('sws_spare_people', JSON.stringify(people));
           localStorage.setItem('sws_spare_arrivals', JSON.stringify(arrivals));
-          localStorage.setItem('sws_regular_spares', JSON.stringify(regular));
+          if (regular) localStorage.setItem('sws_regular_spares', JSON.stringify(regular));
         }
-        sparePeople.value = people; spareArrivals.value = arrivals; regularSpares.value = regular;
-        alert('✅ เชื่อมประวัติเดิมกับทะเบียนสแปร์แล้ว\n- ทะเบียน ' + people.length + ' รายการ\n- ประวัติมาปฏิบัติงาน ' + arrivals.filter(r => r.personId).length + ' รายการ\n\nชื่อเดียวกันแต่รหัสต่างกันยังแยกไว้ให้ Admin ตรวจสอบก่อนรวม');
+        sparePeople.value = people;
+        spareArrivals.value = arrivals;
+        // หลัง Admin ยืนยันและเขียนทะเบียนจากประวัติที่โหลดได้แล้ว ใช้ชุดที่เพิ่งบันทึกใน session นี้ได้ทันที
+        sparePeopleReady.value = true;
+        if (regular) regularSpares.value = regular;
+        legacySpareReviewItems.value = legacySpareReviewItems.value.filter(item => !item.confirmed);
+        alert('✅ ผูกประวัติของรายการที่ยืนยันแล้วเรียบร้อย\nชื่อและรหัสเดิมในประวัติยังคงอยู่ ระบบสร้างทะเบียนกลางและ personId สำหรับเชื่อมข้อมูลแล้ว');
       } catch (e) { cloudWriteError(e); }
       finally { spareRegistryBusy.value = false; }
     }
@@ -2039,6 +2084,32 @@ createApp({
     const nowTick = ref(Date.now());
     const spareArrivals = ref([]);
     const spareArrivalsReady = ref(!CLOUD_ENABLED);
+    const legacySpareReviewCandidates = computed(() => {
+      const groups = new Map();
+      spareArrivals.value.forEach(record => {
+        if (!record || !record.name || record.personId) return;
+        const codeKey = String(record.code || '').trim().toUpperCase().replace(/\s+/g, '');
+        const nameKey = String(record.name || '').normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('th');
+        const key = JSON.stringify([codeKey, nameKey]);
+        if (!groups.has(key)) groups.set(key, { key, code: String(record.code || '').trim(), name: String(record.name || '').trim(), arrivalIds: [] });
+        groups.get(key).arrivalIds.push(record.id);
+      });
+      return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name, 'th') || a.code.localeCompare(b.code));
+    });
+    function openLegacySpareReview() {
+      if (!isAdmin.value || !spareArrivalsReady.value) { alert('ประวัติสแปร์ยังโหลดไม่พร้อม กรุณารอแล้วลองอีกครั้ง'); return; }
+      if (!legacySpareReviewCandidates.value.length) { alert('ไม่พบประวัติสแปร์ที่ยังไม่ผูกทะเบียน'); return; }
+      const previous = new Map(legacySpareReviewItems.value.map(item => [item.key, item]));
+      legacySpareReviewItems.value = legacySpareReviewCandidates.value.map(candidate => {
+        const old = previous.get(candidate.key);
+        return { ...candidate, originalCode: candidate.code, originalName: candidate.name,
+          code: old ? old.code : candidate.code, name: old ? old.name : candidate.name,
+          confirmed: old ? old.confirmed : false };
+      });
+    }
+    function closeLegacySpareReview() {
+      if (!spareRegistryBusy.value) legacySpareReviewItems.value = [];
+    }
     const showSpareModal = ref(false);
     const editingSpareArrivalId = ref(null);
     const spareForm = ref({ date: fmtDate(new Date()), shift: 'D', type: SPARE_TYPE, positionNo: '', personId: '', code: '', name: '', note: '' });
@@ -4793,6 +4864,7 @@ createApp({
       sparePeopleReady,
       sparePeopleLoadError,
       spareArrivalsLoadError,
+      spareArrivalsReady,
       spareRegistryRetrying,
       retrySpareRegistryLoads,
       unlinkedSpareCount,
@@ -4802,6 +4874,10 @@ createApp({
       spareMergeSourceId,
       spareMergeTargetId,
       spareRegistryBusy,
+      legacySpareReviewItems,
+      legacySpareReviewCandidates,
+      openLegacySpareReview,
+      closeLegacySpareReview,
       activeSparePeople,
       filteredSparePeople,
       spareDuplicateGroups,
