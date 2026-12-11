@@ -1694,6 +1694,11 @@ createApp({
         createdBy: currentUser.value ? currentUser.value.name : 'Supervisor', ...extra
       };
     }
+    function upsertSparePersonLocal(person) {
+      const index = sparePeople.value.findIndex(p => String(p.id) === String(person.id));
+      if (index < 0) sparePeople.value.push(person);
+      else sparePeople.value[index] = person;
+    }
     const activeSparePeople = computed(() => sparePeople.value
       .filter(p => p.status !== 'MERGED' && p.status !== 'INACTIVE')
       .slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'th')));
@@ -1791,13 +1796,16 @@ createApp({
         } catch (e) { cloudWriteError(e); return; }
       } else {
         const sameName = activeSparePeople.value.filter(p => spareNamesLikelySame(p.name, name));
+        if (!sparePeopleReady.value || sparePeopleLoadError.value) {
+          if (!confirm('ทะเบียนสแปร์เดิมยังโหลดไม่ครบ จึงตรวจรหัส/ชื่อซ้ำไม่ได้\n\nยืนยันว่าเป็นสแปร์รายใหม่ที่ยังไม่มีในระบบ และต้องการเพิ่มต่อหรือไม่?')) return;
+        }
         if (sameName.length && !confirm('พบชื่อเหมือน/ใกล้เคียงในทะเบียน: '
           + sameName.map(p => p.name + ' (' + (p.code || 'ไม่มีรหัส') + ')').join(', ')
           + '\n\nยืนยันว่าเป็นคนละคนและเพิ่มทะเบียนใหม่หรือไม่?')) return;
         const person = createSparePerson(code, name);
         try {
           if (CLOUD_ENABLED) await fbDb.collection('sparePeople').doc(person.id).set(plain(person));
-          sparePeople.value.push(person);
+          upsertSparePersonLocal(person);
           if (!CLOUD_ENABLED) localStorage.setItem('sws_spare_people', JSON.stringify(sparePeople.value));
         } catch (e) { cloudWriteError(e); return; }
       }
@@ -1946,7 +1954,7 @@ createApp({
         person = createSparePerson(code, name);
         try {
           if (CLOUD_ENABLED) await fbDb.collection('sparePeople').doc(person.id).set(plain(person));
-          sparePeople.value.push(person);
+          upsertSparePersonLocal(person);
           if (!CLOUD_ENABLED) localStorage.setItem('sws_spare_people', JSON.stringify(sparePeople.value));
         } catch (e) { cloudWriteError(e); return; }
       }
@@ -2011,7 +2019,7 @@ createApp({
             const similar = activeSparePeople.value.filter(p => spareNamesLikelySame(p.name, name));
             if (similar.length && !confirm('พบชื่อเดียวกันแต่รหัสต่างกัน ยืนยันว่ารายการนี้เป็นคนละบุคคลหรือไม่?')) return;
             if (CLOUD_ENABLED) await fbDb.collection('sparePeople').doc(person.id).set(plain(person));
-            sparePeople.value.push(person);
+            upsertSparePersonLocal(person);
             if (!CLOUD_ENABLED) localStorage.setItem('sws_spare_people', JSON.stringify(sparePeople.value));
           }
         } catch (e) { cloudWriteError(e); return; }
@@ -2257,7 +2265,7 @@ createApp({
       }
       person = createSparePerson(code, name);
       if (CLOUD_ENABLED) await fbDb.collection('sparePeople').doc(person.id).set(plain(person));
-      sparePeople.value.push(person);
+      upsertSparePersonLocal(person);
       if (!CLOUD_ENABLED) localStorage.setItem('sws_spare_people', JSON.stringify(sparePeople.value));
       return person;
     }

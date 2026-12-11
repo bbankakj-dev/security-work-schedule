@@ -1288,12 +1288,12 @@
           </div>
         </div>
 
-        <div v-if="!sparePeopleLoadError && !spareArrivalsLoadError && !regularSparesLoadError && (!sparePeopleReady || !spareArrivalsReady || !regularSparesReady)" class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-          กำลังโหลดทะเบียนและประวัติสแปร์ กรุณารอสักครู่
+        <div v-if="!sparePeopleLoadError && !spareArrivalsLoadError && !regularSparesLoadError && (!sparePeopleReady || !spareArrivalsReady || !regularSparesReady)" class="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
+          เพิ่มทะเบียนสแปร์รายใหม่ได้ทันทีที่ช่องด้านล่าง ไม่ต้องรอโหลดประวัติเก่า · การเชื่อมประวัติเก่า 98 รายการจะทำได้เมื่อโหลดข้อมูลครบเท่านั้น ระหว่างนี้ระบบจะเตือนก่อนเพิ่มเพราะยังตรวจชื่อซ้ำกับทะเบียนเดิมไม่ได้
         </div>
         <div v-if="sparePeopleLoadError || spareArrivalsLoadError || regularSparesLoadError" class="rounded-xl border border-red-300 bg-red-50 p-3 text-xs text-red-900 space-y-1">
           <div class="font-bold">โหลดข้อมูลทะเบียนสแปร์ไม่สำเร็จ จึงยังไม่อนุญาตให้เชื่อมประวัติ เพื่อป้องกันข้อมูลตกหล่น</div>
-          <div v-if="sparePeopleLoadError">ทะเบียนบุคคล: {{ sparePeopleLoadError }}</div>
+          <div v-if="sparePeopleLoadError">ทะเบียนบุคคล: {{ sparePeopleLoadError }} — ยังเพิ่มชื่อใหม่ได้ โดยระบบจะเตือนว่าไม่สามารถตรวจชื่อซ้ำได้</div>
           <div v-if="spareArrivalsLoadError">ประวัติการมาปฏิบัติงาน: {{ spareArrivalsLoadError }}</div>
           <div v-if="regularSparesLoadError">รายชื่อสแปร์ประจำ: {{ regularSparesLoadError }}</div>
           <button @click="retrySpareRegistryLoads" :disabled="spareRegistryRetrying" class="mt-1 rounded-lg border border-red-300 bg-white px-3 py-1.5 font-bold disabled:opacity-50">
@@ -2474,6 +2474,6 @@
   <script src="firebase-config.js"></script>
 
   <!-- Application Logic -->
-  <script src="app.js?v=20261211-registry-load-retry2"></script>
+  <script src="app.js?v=20261211-registry-direct-add"></script>
 </body>
 </html>
