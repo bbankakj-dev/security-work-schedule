@@ -4442,11 +4442,12 @@ createApp({
       sparePeopleLoadError.value = '';
       spareArrivalsLoadError.value = '';
       regularSparesLoadError.value = '';
-      const timedGet = async (label, request) => {
+      const timedGet = async (label, requestFactory) => {
         let timer;
         try {
           return await Promise.race([
-            request,
+            // เรียก get() ภายใน try เสมอ เพื่อจับทั้งกรณี throw ทันทีและ Promise reject
+            Promise.resolve().then(requestFactory),
             new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), 12000); })
           ]);
         } catch (err) {
@@ -4469,13 +4470,13 @@ createApp({
         } finally { clearTimeout(timer); }
       };
       const jobs = [
-        timedGet('ทะเบียนบุคคล', fbDb.collection('sparePeople').get()).then(snap => {
+        timedGet('ทะเบียนบุคคล', () => fbDb.collection('sparePeople').get()).then(snap => {
           sparePeople.value = snap.docs.map(d => d.data()); sparePeopleReady.value = true; sparePeopleLoadError.value = '';
         }),
-        timedGet('ประวัติการมาปฏิบัติงาน', fbDb.collection('spareArrivals').get()).then(snap => {
+        timedGet('ประวัติการมาปฏิบัติงาน', () => fbDb.collection('spareArrivals').get()).then(snap => {
           spareArrivals.value = snap.docs.map(d => d.data()); spareArrivalsReady.value = true; spareArrivalsLoadError.value = ''; sortSpareArrivals();
         }),
-        timedGet('รายชื่อสแปร์ประจำ', fbDb.collection('settings').doc('regular_spares').get()).then(snap => {
+        timedGet('รายชื่อสแปร์ประจำ', () => fbDb.collection('settings').doc('regular_spares').get()).then(snap => {
           const list = snap.exists ? snap.data().list : null; regularSpares.value = Array.isArray(list) ? list : [];
           regularSparesReady.value = true; regularSparesLoadError.value = '';
         })
