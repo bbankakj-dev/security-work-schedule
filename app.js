@@ -1915,23 +1915,14 @@ createApp({
       return results;
     }
 
-    const spareGddlAlerts = computed(() => {
-      const seen = new Set();
-      const alerts = [];
-      currentCycleSpares.value.forEach(rec => {
-        const stats = getSpareWeeklyGddlStats(rec);
-        if (stats.weekDays < GDDL_MAX_WEEK_DAYS && stats.weekHours < GDDL_MAX_WEEK_HOURS) return;
-        const identity = String(rec.code || rec.name || '').trim().toLowerCase().replace(/\s+/g, '');
-        const key = `${identity}|${stats.weekStart}`;
-        if (seen.has(key)) return;
-        seen.add(key);
-        const latest = currentCycleSpares.value.filter(item => sparePersonMatches(item, rec)
-          && item.date >= stats.weekStart && item.date <= stats.weekEnd).sort((a, b) => a.date.localeCompare(b.date)).slice(-1)[0] || rec;
-        alerts.push({ key, name: rec.name || rec.code || 'สแปร์', weekStart: stats.weekStart, weekEnd: stats.weekEnd,
-          days: stats.weekDays, hours: stats.weekHours, nextDates: getSpareNextAvailableDates(latest) });
-      });
-      return alerts;
-    });
+    function formatSpareAvailableDate(dateString) {
+      const date = parseDate(dateString);
+      if (isNaN(date.getTime())) return dateString || '';
+      const day = String(date.getDate()).padStart(2, '0');
+      const month = String(date.getMonth() + 1).padStart(2, '0');
+      const year = String(date.getFullYear() + 543).slice(-2);
+      return `${day}/${month}/${year}`;
+    }
 
     // เปิดหน้าต่างบันทึกสแปร์ (กำหนดวันที่/กะ/จุดที่เข้าแทน ล่วงหน้าได้ เช่น กดจากรายการจุดขาด)
     function openSpareModal(date, shift, positionNo) {
@@ -2815,6 +2806,10 @@ createApp({
         ...item, dateString: sh.dateString, shift
       })))));
     const signHasReviewItems = computed(() => signReviewItems.value.length > 0);
+    const signLockedAssignments = computed(() => positionSwaps.value
+      .filter(s => s.source === 'sign_confirmation' && s.date >= signStartDate.value && s.date <= signEndDate.value)
+      .map(s => ({ ...s, key: `${s.date}|${s.shift}|${s.fromGuardNo}` }))
+      .sort((a, b) => a.date.localeCompare(b.date) || a.shift.localeCompare(b.shift)));
     const signReviewSignature = computed(() => JSON.stringify(signSheets.value.map(sh => ({
       dateString: sh.dateString,
       D: sh.D.map(r => [r.no, r.code, r.name, r.kind, r.dailywork]),
@@ -2839,8 +2834,43 @@ createApp({
       signReassignments.value = { ...signReassignments.value, [key]: '' };
       signReviewConfirmed.value = '';
     }
+
+    function cancelSignLockedAssignment(rec) {
+      if (!isSupervisor.value || !rec) return;
+      if (!confirm(`ยกเลิกการล็อกตำแหน่งของ ${rec.fromGuardName} วันที่ ${rec.date} กะ${rec.shift === 'N' ? 'ดึก' : 'เช้า'} หรือไม่? จุดนี้จะกลับมาเป็นตำแหน่งว่าง และต้องตรวจ/ยืนยันใหม่ก่อนพิมพ์`)) return;
+      signReassignments.value = { ...signReassignments.value, [rec.key]: '' };
+      positionSwaps.value = positionSwaps.value.filter(item => String(item.id) !== String(rec.id));
+      persistSwapRemove(rec);
+      signReviewConfirmed.value = '';
+    }
+
     function confirmSignAssignments() {
       if (!isSupervisor.value || !signHasReviewItems.value) return;
+      const assignedItems = signReviewItems.value.filter(item => item.assigned);
+      const conflicts = assignedItems.filter(item =>
+        positionSwaps.value.some(s => s.date === item.dateString && s.shift === item.shift
+          && (Number(s.fromGuardNo) === Number(item.worker.no) || Number(s.toPositionNo) === Number(item.selectedNo)))
+        || spareArrivals.value.some(a => a.date === item.dateString && a.shift === item.shift && Number(a.positionNo) === Number(item.selectedNo)));
+      if (conflicts.length) {
+        alert(`⚠️ ยืนยันไม่ได้ เนื่องจากมีการใช้ต้นทางหรือจุดปลายทางแล้ว:\n${conflicts.map(item => `${item.dateString} กะ${item.shift} · ${item.worker.name}`).join('\n')}\nกรุณาโหลดข้อมูลใหม่แล้วตรวจสอบอีกครั้ง`);
+        return;
+      }
+      assignedItems.forEach(item => {
+        const target = item.options.find(option => Number(option.no) === Number(item.selectedNo));
+        if (!target) return;
+        const rec = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          date: item.dateString, shift: item.shift,
+          fromGuardNo: Number(item.worker.no), fromGuardCode: item.worker.code || '',
+          fromGuardName: item.worker.name || '', fromPositionName: item.worker.position || '',
+          toPositionNo: Number(target.no), toPositionName: target.position || '', toPersonName: target.name || '', dailywork: target.dailywork || '',
+          note: 'ยืนยันการจัดตำแหน่งจากใบลงชื่อ', source: 'sign_confirmation',
+          loggedBy: currentUser.value ? currentUser.value.name : 'Supervisor', timestamp: new Date().toISOString()
+        };
+        positionSwaps.value.unshift(rec);
+        persistSwapAdd(rec);
+      });
+      if (assignedItems.length) sortPositionSwaps();
       signReviewConfirmed.value = signReviewSignature.value;
     }
 
@@ -4097,7 +4127,8 @@ createApp({
       nowTick,
       spareArrivals,
       getSpareWeeklyGddlStats,
-      spareGddlAlerts,
+      getSpareNextAvailableDates,
+      formatSpareAvailableDate,
       gddlMaxWeekDays: GDDL_MAX_WEEK_DAYS,
       showSpareModal,
       spareForm,
@@ -4140,11 +4171,13 @@ createApp({
       signSheets,
       signReviewItems,
       signHasReviewItems,
+      signLockedAssignments,
       signReviewConfirmed,
       signReviewSignature,
       setSignReassignment,
       cancelSignConfirmation,
       cancelSignReassignment,
+      cancelSignLockedAssignment,
       confirmSignAssignments,
       printSignSheet,
       printSchedule,
