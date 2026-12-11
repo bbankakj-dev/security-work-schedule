@@ -1296,7 +1296,9 @@
           <div v-if="sparePeopleLoadError">ทะเบียนบุคคล: {{ sparePeopleLoadError }}</div>
           <div v-if="spareArrivalsLoadError">ประวัติการมาปฏิบัติงาน: {{ spareArrivalsLoadError }}</div>
           <div v-if="regularSparesLoadError">รายชื่อสแปร์ประจำ: {{ regularSparesLoadError }}</div>
-          <button @click="reloadCurrentPage" class="mt-1 rounded-lg border border-red-300 bg-white px-3 py-1.5 font-bold">โหลดหน้าใหม่</button>
+          <button @click="retrySpareRegistryLoads" :disabled="spareRegistryRetrying" class="mt-1 rounded-lg border border-red-300 bg-white px-3 py-1.5 font-bold disabled:opacity-50">
+            {{ spareRegistryRetrying ? 'กำลังลองโหลด…' : 'ลองโหลดข้อมูลอีกครั้ง' }}
+          </button>
         </div>
         <div class="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
           เริ่มใช้งานครั้งแรกให้กด “เชื่อมรายการสแปร์เก่ากับทะเบียน” ก่อน ระบบจะผูกประวัติเก่าเข้ากับทะเบียนโดยใช้รหัสที่ตรงกัน ชื่อเดียวกันแต่รหัสต่างกันจะแยกไว้ให้ตรวจเอง

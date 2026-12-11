@@ -1664,6 +1664,7 @@ createApp({
     const spareMergeTargetId = ref('');
     const spareRegistryBusy = ref(false);
     const spareArrivalsLoadError = ref('');
+    const spareRegistryRetrying = ref(false);
 
     function normalizeSpareName(name) {
       return String(name || '').trim().toLowerCase().replace(/[\s.\-_/()]+/g, '');
@@ -4418,6 +4419,10 @@ createApp({
         cloudStatus.value = 'online';
       }, onErr('sparePeople'));
 
+      // One-shot fallback: if a live listener never emits its first event,
+      // fetch the three datasets directly so the registry cannot wait forever.
+      retrySpareRegistryLoads();
+
       fbDb.collection('positionSwaps').onSnapshot(snap => {
         if (snap.metadata.hasPendingWrites) return;
         positionSwaps.value = snap.docs.map(d => d.data());
@@ -4426,6 +4431,57 @@ createApp({
       }, onErr('positionSwaps'));
 
       refreshWageSubscription();
+    }
+
+    async function retrySpareRegistryLoads() {
+      if (!CLOUD_ENABLED || spareRegistryRetrying.value) return;
+      spareRegistryRetrying.value = true;
+      sparePeopleReady.value = false;
+      spareArrivalsReady.value = false;
+      regularSparesReady.value = false;
+      sparePeopleLoadError.value = '';
+      spareArrivalsLoadError.value = '';
+      regularSparesLoadError.value = '';
+      const timedGet = async (label, request) => {
+        let timer;
+        try {
+          return await Promise.race([
+            request,
+            new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), 12000); })
+          ]);
+        } catch (err) {
+          const code = String(err && err.code || '');
+          const detail = err && err.message === 'timeout'
+            ? 'หมดเวลารอ Firebase ตอบกลับ (12 วินาที)'
+            : code.includes('permission-denied')
+              ? 'Firebase ปฏิเสธสิทธิ์อ่านข้อมูล (permission-denied)'
+              : (code ? `Firebase แจ้ง ${code}` : 'เชื่อมต่อ Firebase ไม่สำเร็จ');
+          const help = label === 'ทะเบียนบุคคล'
+            ? 'ตรวจ Rules ของ /sparePeople และการเชื่อมต่อ'
+            : label === 'ประวัติการมาปฏิบัติงาน'
+              ? 'ตรวจ Rules ของ /spareArrivals และการเชื่อมต่อ'
+              : 'ตรวจ Rules ของ settings/regular_spares และการเชื่อมต่อ';
+          const message = `${detail} — ${help}`;
+          if (label === 'ทะเบียนบุคคล') { sparePeopleLoadError.value = message; sparePeopleReady.value = true; }
+          else if (label === 'ประวัติการมาปฏิบัติงาน') { spareArrivalsLoadError.value = message; spareArrivalsReady.value = true; }
+          else { regularSparesLoadError.value = message; regularSparesReady.value = true; }
+          throw err;
+        } finally { clearTimeout(timer); }
+      };
+      const jobs = [
+        timedGet('ทะเบียนบุคคล', fbDb.collection('sparePeople').get()).then(snap => {
+          sparePeople.value = snap.docs.map(d => d.data()); sparePeopleReady.value = true; sparePeopleLoadError.value = '';
+        }),
+        timedGet('ประวัติการมาปฏิบัติงาน', fbDb.collection('spareArrivals').get()).then(snap => {
+          spareArrivals.value = snap.docs.map(d => d.data()); spareArrivalsReady.value = true; spareArrivalsLoadError.value = ''; sortSpareArrivals();
+        }),
+        timedGet('รายชื่อสแปร์ประจำ', fbDb.collection('settings').doc('regular_spares').get()).then(snap => {
+          const list = snap.exists ? snap.data().list : null; regularSpares.value = Array.isArray(list) ? list : [];
+          regularSparesReady.value = true; regularSparesLoadError.value = '';
+        })
+      ];
+      await Promise.allSettled(jobs);
+      spareRegistryRetrying.value = false;
     }
 
     // Admin: ย้ายข้อมูลที่เคยแก้ไว้ใน localStorage ของเครื่องนี้ ขึ้นระบบกลาง (ทำครั้งเดียว)
@@ -4728,7 +4784,8 @@ createApp({
       sparePeopleReady,
       sparePeopleLoadError,
       spareArrivalsLoadError,
-      reloadCurrentPage: () => window.location.reload(),
+      spareRegistryRetrying,
+      retrySpareRegistryLoads,
       unlinkedSpareCount,
       sparePersonForm,
       editingSparePersonId,
