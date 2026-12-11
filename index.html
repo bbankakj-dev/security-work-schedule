@@ -769,6 +769,15 @@
             </table>
           </div>
         </div>
+        <div v-if="spareGddlAlerts.length" class="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-2">
+          <h3 class="text-sm font-bold text-amber-900">⚠️ สแปร์ครบโควตา GDDL — วันที่รับงานได้ถัดไป</h3>
+          <div v-for="alert in spareGddlAlerts" :key="alert.key" class="text-xs text-amber-950">
+            <b>{{ alert.name }}</b> · สัปดาห์ {{ alert.weekStart }}–{{ alert.weekEnd }}: {{ alert.days }}/{{ gddlMaxWeekDays }} วัน · {{ alert.hours }}/{{ gddlMaxWeekHours }} ชม.
+            <span v-if="alert.nextDates.length">· รับงานได้อีก: <b>{{ alert.nextDates.join(', ') }}</b></span>
+            <span v-else>· ยังไม่พบวันที่ว่างใน 3 สัปดาห์ถัดไปตามกฎ 5/2 และวันทำงานต่อเนื่อง</span>
+          </div>
+          <p class="text-[10px] text-amber-800">วันที่แนะนำคำนวณจากรายการสแปร์ที่บันทึกแล้ว และอาจเปลี่ยนเมื่อมีการเพิ่ม/แก้ไขรายการ</p>
+        </div>
       </section>
 
       <!-- ===================================================================== -->

@@ -1887,6 +1887,52 @@ createApp({
       };
     }
 
+    function getSpareNextAvailableDates(person, limit = 3) {
+      if (!person || !person.date) return [];
+      const stats = getSpareWeeklyGddlStats(person);
+      const weekEnd = parseDate(stats.weekEnd);
+      if (isNaN(weekEnd.getTime())) return [];
+      const earliest = new Date(weekEnd);
+      earliest.setDate(earliest.getDate() + 1);
+      const results = [];
+      const before = getSpareWeeklyGddlStats(person, null, null, false);
+      for (let offset = 0; offset < 21 && results.length < limit; offset++) {
+        const date = new Date(earliest);
+        date.setDate(date.getDate() + offset);
+        const dateString = fmtDate(date);
+        if (spareArrivals.value.some(a => sparePersonMatches(a, person) && a.date === dateString)) continue;
+        const canWorkOnDate = ['D', 'N'].some(shift => {
+          const candidate = { date: dateString, shift,
+            positionName: person.positionName || person.positionText || 'Guard', code: person.code || '', name: person.name || '' };
+          const after = getSpareWeeklyGddlStats(candidate);
+          const addsWeeklyViolation = Object.entries(after.weekViolations || {}).some(([week, score]) => score > (before.weekViolations || {})[week]);
+          const addsConsecutiveViolation = Object.entries(after.consecutiveViolations || {}).some(([start, score]) => score > (before.consecutiveViolations || {})[start]);
+          return !addsWeeklyViolation && !addsConsecutiveViolation
+            && after.targetWeekDays <= GDDL_MAX_WEEK_DAYS && after.targetWeekHours <= GDDL_MAX_WEEK_HOURS;
+        });
+        if (canWorkOnDate) results.push(dateString);
+      }
+      return results;
+    }
+
+    const spareGddlAlerts = computed(() => {
+      const seen = new Set();
+      const alerts = [];
+      currentCycleSpares.value.forEach(rec => {
+        const stats = getSpareWeeklyGddlStats(rec);
+        if (stats.weekDays < GDDL_MAX_WEEK_DAYS && stats.weekHours < GDDL_MAX_WEEK_HOURS) return;
+        const identity = String(rec.code || rec.name || '').trim().toLowerCase().replace(/\s+/g, '');
+        const key = `${identity}|${stats.weekStart}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        const latest = currentCycleSpares.value.filter(item => sparePersonMatches(item, rec)
+          && item.date >= stats.weekStart && item.date <= stats.weekEnd).sort((a, b) => a.date.localeCompare(b.date)).slice(-1)[0] || rec;
+        alerts.push({ key, name: rec.name || rec.code || 'สแปร์', weekStart: stats.weekStart, weekEnd: stats.weekEnd,
+          days: stats.weekDays, hours: stats.weekHours, nextDates: getSpareNextAvailableDates(latest) });
+      });
+      return alerts;
+    });
+
     // เปิดหน้าต่างบันทึกสแปร์ (กำหนดวันที่/กะ/จุดที่เข้าแทน ล่วงหน้าได้ เช่น กดจากรายการจุดขาด)
     function openSpareModal(date, shift, positionNo) {
       editingSpareArrivalId.value = null;
@@ -2217,7 +2263,11 @@ createApp({
       });
       groups.forEach(g => {
         if (g.count <= 0) return;
-        const cands = rows.filter(r => g.match(r) && getEffectiveShift(r, dayIdx, dateString, ignoreDailyReduction) !== 'R').map(r => {
+        const cands = rows.filter(r => g.match(r) && (
+          getEffectiveShift(r, dayIdx, dateString, ignoreDailyReduction) !== 'R'
+          || resolved.movedInByTarget.has(Number(r.no))
+          || spareByPosNo.has(Number(r.no))
+        )).map(r => {
           const s = (r.shifts && dayIdx >= 0 && dayIdx < r.shifts.length) ? getEffectiveShift(r, dayIdx, dateString, ignoreDailyReduction) : null;
           const swIn = resolved.movedInByTarget.get(r.no) || null;
           const spIn = spareByPosNo.get(r.no) || null;
@@ -4047,6 +4097,7 @@ createApp({
       nowTick,
       spareArrivals,
       getSpareWeeklyGddlStats,
+      spareGddlAlerts,
       gddlMaxWeekDays: GDDL_MAX_WEEK_DAYS,
       showSpareModal,
       spareForm,
