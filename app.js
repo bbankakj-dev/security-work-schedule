@@ -1765,7 +1765,16 @@ createApp({
       const duplicate = activeSparePeople.value.find(p => p.id !== editingSparePersonId.value
         && normalizeSpareCode(p.code) === normalizeSpareCode(code)
         && normalizeSpareName(p.name) === normalizeSpareName(name));
-      if (duplicate) { alert('⚠️ มีทะเบียนข้อมูลเดียวกันอยู่แล้ว: ' + duplicate.name + ' (' + (duplicate.code || 'ไม่มีรหัส') + ')'); return; }
+      if (duplicate) {
+        if (editingSparePersonId.value) {
+          const source = sparePeople.value.find(p => p.id === editingSparePersonId.value);
+          if (!source || source.status === 'MERGED') return;
+          await mergeSparePeople(source.id, duplicate.id, true);
+        } else {
+          alert('⚠️ มีทะเบียนข้อมูลเดียวกันอยู่แล้ว: ' + duplicate.name + ' (' + (duplicate.code || 'ไม่มีรหัส') + ')');
+        }
+        return;
+      }
       const now = new Date().toISOString();
       if (editingSparePersonId.value) {
         const old = sparePeople.value.find(p => p.id === editingSparePersonId.value);
@@ -1915,16 +1924,18 @@ createApp({
       } catch (e) { cloudWriteError(e); }
       finally { spareRegistryBusy.value = false; }
     }
-    async function mergeSparePeople() {
-      if (!isAdmin.value) return;
-      if (unlinkedSpareCount.value) {
+    async function mergeSparePeople(sourceIdArg, targetIdArg, fromEdit = false) {
+      // ปุ่มรวมประวัติเรียกฟังก์ชันด้วย MouseEvent ส่วนการแก้ทะเบียนส่งรหัสต้นทาง/ปลายทางโดยตรง
+      const directIds = typeof sourceIdArg === 'string' && typeof targetIdArg === 'string';
+      if (!isAdmin.value) return false;
+      if (!fromEdit && unlinkedSpareCount.value) {
         alert('⚠️ กรุณาเชื่อมรายการสแปร์เก่ากับทะเบียนก่อน เพื่อให้ระบบนับรายการที่จะได้รับผลกระทบได้ครบ');
-        return;
+        return false;
       }
-      const source = sparePeople.value.find(p => p.id === spareMergeSourceId.value);
-      const target = sparePeople.value.find(p => p.id === spareMergeTargetId.value);
+      const source = sparePeople.value.find(p => p.id === (directIds ? sourceIdArg : spareMergeSourceId.value));
+      const target = sparePeople.value.find(p => p.id === (directIds ? targetIdArg : spareMergeTargetId.value));
       if (!source || !target || source.id === target.id || target.status === 'MERGED') {
-        alert('⚠️ กรุณาเลือกทะเบียนต้นทางและทะเบียนหลักให้ถูกต้อง'); return;
+        alert('⚠️ กรุณาเลือกทะเบียนต้นทางและทะเบียนหลักให้ถูกต้อง'); return false;
       }
       const affected = spareArrivals.value.filter(r => r.personId === source.id || (!r.personId && sparePersonMatches(r, source)));
       const dates = spareArrivals.value.filter(r => r.personId === source.id || r.personId === target.id
@@ -1932,9 +1943,14 @@ createApp({
       const combined = dates.length ? getSpareWeeklyGddlStats({ ...target, date: dates[dates.length - 1], shift: 'D', positionName: 'Guard' }, null, source, false) : null;
       const warning = combined && (combined.maxWeekDays > GDDL_MAX_WEEK_DAYS || combined.maxWeek > GDDL_MAX_WEEK_HOURS || combined.maxConsecutiveDays >= 7)
         ? '\n\n⚠️ ประวัติรวมพบช่วงเกิน GDDL: สูงสุด ' + combined.maxWeekDays + ' วัน / ' + combined.maxWeek + ' ชม. / ติดกัน ' + combined.maxConsecutiveDays + ' วัน กรุณาตรวจสอบ' : '';
-      if (!confirm('ยืนยันรวม "' + source.name + ' (' + (source.code || 'ไม่มีรหัส') + ')" เข้าเป็น "'
-        + target.name + ' (' + (target.code || 'ไม่มีรหัส') + ')"?\n\nประวัติที่จะเปลี่ยนทะเบียน: ' + affected.length
-        + ' รายการ' + warning + '\nระบบเก็บชื่อ/รหัสเดิมใน aliases')) return;
+      const confirmText = fromEdit
+        ? 'ข้อมูลที่แก้ไขตรงกับทะเบียนที่มีอยู่แล้ว\n\nต้องการรวม "' + source.name + ' (' + (source.code || 'ไม่มีรหัส')
+          + ')" เข้าเป็นทะเบียนหลัก "' + target.name + ' (' + (target.code || 'ไม่มีรหัส') + ')" หรือไม่?'
+          + '\n\nประวัติที่จะย้าย: ' + affected.length + ' รายการ\nระบบจะปิดทะเบียนต้นทาง เก็บชื่อ/รหัสเดิมไว้ตรวจสอบ และใช้ทะเบียนหลักเพียงรายการเดียว' + warning
+        : 'ยืนยันรวม "' + source.name + ' (' + (source.code || 'ไม่มีรหัส') + ')" เข้าเป็น "'
+          + target.name + ' (' + (target.code || 'ไม่มีรหัส') + ')"?\n\nประวัติที่จะเปลี่ยนทะเบียน: ' + affected.length
+          + ' รายการ' + warning + '\nระบบเก็บชื่อ/รหัสเดิมใน aliases';
+      if (!confirm(confirmText)) return false;
       const now = new Date().toISOString();
       const updatedTarget = { ...target, aliases: [...(target.aliases || []), ...(source.aliases || []),
         { code: source.code || '', name: source.name || '', mergedAt: now, mergedFrom: source.id }],
@@ -1943,24 +1959,29 @@ createApp({
       const updatedRecords = affected.map(r => ({ ...r, personId: target.id, code: target.code || '', name: target.name,
         identityMerge: { fromPersonId: source.id, fromCode: r.code || source.code || '', fromName: r.name || source.name || '', intoPersonId: target.id, at: now, by: currentUser.value?.name || 'Admin' },
         updatedAt: now, updatedBy: currentUser.value?.name || 'Admin' }));
+      const updatedRegularSpares = regularSpares.value.map(p => p.personId === source.id
+        ? { ...p, personId: target.id, code: target.code || '', name: target.name } : p);
       try {
         if (CLOUD_ENABLED) {
           await commitOpsSequential([
             ...updatedRecords.map(r => batch => batch.set(fbDb.collection('spareArrivals').doc(String(r.id)), plain(r))),
             batch => batch.set(fbDb.collection('sparePeople').doc(String(updatedTarget.id)), plain(updatedTarget)),
-            batch => batch.set(fbDb.collection('sparePeople').doc(String(archivedSource.id)), plain(archivedSource))
+            batch => batch.set(fbDb.collection('sparePeople').doc(String(archivedSource.id)), plain(archivedSource)),
+            batch => batch.set(fbDb.collection('settings').doc('regular_spares'), { list: plain(updatedRegularSpares) })
           ]);
         } else {
           localStorage.setItem('sws_spare_people', JSON.stringify(sparePeople.value.map(p => p.id === target.id ? updatedTarget : (p.id === source.id ? archivedSource : p))));
           localStorage.setItem('sws_spare_arrivals', JSON.stringify(spareArrivals.value.map(r => updatedRecords.find(u => u.id === r.id) || r)));
+          localStorage.setItem('sws_regular_spares', JSON.stringify(updatedRegularSpares));
         }
         sparePeople.value = sparePeople.value.map(p => p.id === target.id ? updatedTarget : (p.id === source.id ? archivedSource : p));
         spareArrivals.value = spareArrivals.value.map(r => updatedRecords.find(u => u.id === r.id) || r);
-        regularSpares.value = regularSpares.value.map(p => p.personId === source.id ? { ...p, personId: target.id, code: target.code || '', name: target.name } : p);
-        saveRegularSpares();
+        regularSpares.value = updatedRegularSpares;
         spareMergeSourceId.value = ''; spareMergeTargetId.value = '';
-        alert('✅ รวมประวัติแล้ว ' + updatedRecords.length + ' รายการ ชื่อ/รหัสเดิมยังดูได้ใน aliases');
-      } catch (e) { cloudWriteError(e); }
+        if (!fromEdit) alert('✅ รวมประวัติแล้ว ' + updatedRecords.length + ' รายการ ชื่อ/รหัสเดิมยังดูได้ใน aliases');
+        if (fromEdit) cancelSparePersonEdit();
+        return true;
+      } catch (e) { cloudWriteError(e); return false; }
     }
 
     function initRegularSpares() {
