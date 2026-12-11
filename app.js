@@ -4395,7 +4395,8 @@ createApp({
       }, onErr('leaveRecords'));
 
       fbDb.collection('spareArrivals').onSnapshot(snap => {
-        if (snap.metadata.hasPendingWrites) return;
+        // ใช้ข้อมูล snapshot ได้แม้มี write ค้างในเครื่อง: Firestore ไม่ส่ง metadata-only event
+        // โดยค่าเริ่มต้น หาก return ตรงนี้ readiness อาจค้างจนกว่าจะมีข้อมูลเปลี่ยนอีกครั้ง
         spareArrivals.value = snap.docs.map(d => d.data());
         spareArrivalsReady.value = true;
         spareArrivalsLoadError.value = '';
@@ -4404,7 +4405,6 @@ createApp({
       }, onErr('spareArrivals'));
 
       fbDb.collection('settings').doc('regular_spares').onSnapshot(snap => {
-        if (snap.metadata.hasPendingWrites) return;
         const list = snap.exists ? snap.data().list : null;
         if (Array.isArray(list)) regularSpares.value = list;
         regularSparesReady.value = true;
@@ -4412,7 +4412,6 @@ createApp({
       }, onErr('regular_spares'));
 
       fbDb.collection('sparePeople').onSnapshot(snap => {
-        if (snap.metadata.hasPendingWrites) return;
         sparePeople.value = snap.docs.map(d => d.data());
         sparePeopleReady.value = true;
         sparePeopleLoadError.value = '';
