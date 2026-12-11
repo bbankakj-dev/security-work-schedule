@@ -2683,6 +2683,33 @@ createApp({
     const schedSpareInRange = computed(() => spareArrivals.value
       .filter(r => r.date >= schedStartDate.value && r.date <= schedEndDate.value)
       .slice().sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.shift).localeCompare(String(b.shift))));
+    const schedSpareRoster = computed(() => {
+      const people = new Map();
+      schedSpareInRange.value.forEach(rec => {
+        const code = String(rec.code || '').trim();
+        const name = String(rec.name || '').trim();
+        const key = code ? `code:${code.toUpperCase()}` : `name:${name.toLowerCase().replace(/\s+/g, '')}`;
+        if (!people.has(key)) people.set(key, { code, name, shiftsByDate: new Map() });
+        const person = people.get(key);
+        if (!person.name && name) person.name = name;
+        if (!person.code && code) person.code = code;
+        const shifts = person.shiftsByDate.get(rec.date) || new Set();
+        if (rec.shift === 'D' || rec.shift === 'N') shifts.add(rec.shift);
+        person.shiftsByDate.set(rec.date, shifts);
+      });
+      return [...people.values()]
+        .sort((a, b) => a.name.localeCompare(b.name, 'th'))
+        .map((person, index) => ({
+          no: index + 1,
+          code: person.code || '-',
+          name: person.name || '-',
+          shifts: schedPrint.value.days.map(day => {
+            const shifts = person.shiftsByDate.get(day.dateString);
+            if (!shifts || !shifts.size) return '-';
+            return shifts.has('D') && shifts.has('N') ? 'D/N' : (shifts.has('D') ? 'D' : 'N');
+          })
+        }));
+    });
     const schedReductionsInRange = computed(() => schedPrint.value.days.flatMap((day, i) => {
       const stats = schedPrint.value.stats[i];
       if (!stats?.reductions) return [];
@@ -2714,6 +2741,10 @@ createApp({
         lines.push(['', '', '', `${label}: สแปร์ที่มา`, ...stats.map(s => (s ? s[k].arrived : ''))]);
         lines.push(['', '', '', `${label}: สถานะ`, ...stats.map(s => (s && s[k].status !== 'none' ? spareStatusText(s[k]).replace(/[✓⚠️⏳]/g, '').trim() : ''))]);
       });
+      lines.push([]);
+      lines.push(['ตารางสแปร์ที่เข้าปฏิบัติงาน']);
+      lines.push(['No.', 'รหัส', 'ชื่อ-สกุล', ...days.map(d => `${d.dayNumber}/${d.monthNumber} ${d.dayName}`)]);
+      schedSpareRoster.value.forEach(r => lines.push([r.no, r.code, r.name, ...r.shifts]));
       lines.push([]);
       lines.push(['รายการแจ้งลา (ขอสแปร์)']);
       lines.push(['วันที่', 'กะ', 'รหัส', 'ชื่อ-สกุล', 'ตำแหน่ง', 'เหตุผล', 'ผู้บันทึก', 'เวลาบันทึก', 'แก้ไขล่าสุด', 'แก้ไขโดย']);
@@ -4198,6 +4229,7 @@ createApp({
       schedPrint,
       schedLeaveInRange,
       schedSpareInRange,
+      schedSpareRoster,
       schedReductionsInRange,
       signStartDate,
       signEndDate,
