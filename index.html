@@ -64,6 +64,21 @@
       body.print-sign-mode main > section > *:not(#printableSignArea) { display: none !important; }
       body.print-sign-mode #printableSignArea { position: static !important; }
       body.print-sign-mode #printableSignArea > .sign-page:last-child { height: 275mm; max-height: 275mm; }
+      html, body.print-schedule-mode { margin: 0 !important; min-height: 0 !important; height: auto !important; background: #fff !important; }
+      body.print-schedule-mode #app { display: block !important; min-height: 0 !important; height: auto !important; max-width: none !important; overflow: visible !important; }
+      body.print-schedule-mode #app > *:not(main) { display: none !important; }
+      body.print-schedule-mode main { padding: 0 !important; margin: 0 !important; max-width: none !important; min-height: 0 !important; }
+      body.print-schedule-mode main > section > *:not(#printableScheduleArea) { display: none !important; }
+      body.print-schedule-mode #printableScheduleArea { position: static !important; width: 100% !important; border: none !important; box-shadow: none !important; padding: 0 !important; }
+      body.print-schedule-mode #printableScheduleArea > *:not([data-schedule-print-common="true"]):not([data-schedule-print-section]) { display: none !important; }
+      body.print-schedule-mode #printableScheduleArea > [data-schedule-print-section] { display: none !important; }
+      body.print-schedule-regular #printableScheduleArea > [data-schedule-print-section="regular"],
+      body.print-schedule-spare-roster #printableScheduleArea > [data-schedule-print-section="spare-roster"],
+      body.print-schedule-leaves #printableScheduleArea > [data-schedule-print-section="leaves"],
+      body.print-schedule-spare-log #printableScheduleArea > [data-schedule-print-section="spare-log"],
+      body.print-schedule-reductions #printableScheduleArea > [data-schedule-print-section="reductions"] { display: block !important; }
+      body.print-schedule-mode #printableScheduleArea .overflow-x-auto { overflow: visible !important; }
+      body.print-schedule-mode #printableScheduleArea table { font-size: 8px; }
       .no-print { display: none !important; }
     }
   </style>
@@ -806,7 +821,7 @@
         </div>
 
         <div id="printableScheduleArea" class="bg-white p-4 sm:p-6 rounded-xl shadow-sm border border-slate-200 text-slate-900 space-y-5">
-          <div class="text-center border-b border-slate-300 pb-3">
+          <div data-schedule-print-common="true" class="text-center border-b border-slate-300 pb-3">
             <h1 class="text-lg font-bold">CONTINENTAL TYRES (THAILAND) CO., LTD.</h1>
             <h2 class="text-sm font-semibold mt-0.5">ตารางเวรปฏิบัติงาน รปภ. (ตารางเวรรวม)</h2>
             <p class="text-xs text-slate-600 mt-1">
@@ -815,8 +830,12 @@
             <p class="text-[10px] text-slate-500 mt-0.5">D = กะเช้า · N = กะดึก · H = วันหยุด · R = ลดจุด (ไม่นับเป็นวันทำงาน/วันหยุดปกติ) · PH = นักขัตฤกษ์ · L = ลา</p>
           </div>
 
-          <div>
+          <div data-schedule-print-section="regular">
             <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">1. ตารางเวรรวม และสรุปสแปร์รายวัน</h3>
+            <div class="no-print flex justify-end gap-2 mb-2">
+              <button @click="printSchedule('regular')" class="px-3 py-1 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold">พิมพ์หัวข้อ 1</button>
+              <button @click="exportScheduleSectionCsv('regular')" class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">Export หัวข้อ 1</button>
+            </div>
             <div class="overflow-x-auto">
               <table class="w-full text-[10px] text-center border border-slate-300 border-collapse">
                 <thead class="bg-slate-100 font-bold">
@@ -875,8 +894,12 @@
             </div>
           </div>
 
-          <div>
+          <div data-schedule-print-section="spare-roster">
             <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">2. ตารางสแปร์ที่เข้าปฏิบัติงาน</h3>
+            <div class="no-print flex justify-end gap-2 mb-2">
+              <button @click="printSchedule('spare-roster')" class="px-3 py-1 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold">พิมพ์ตารางสแปร์</button>
+              <button @click="exportScheduleSectionCsv('spare-roster')" class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">Export ตารางสแปร์</button>
+            </div>
             <p class="text-[10px] text-slate-500 mb-2">แสดงเฉพาะวันที่มีบันทึกมาปฏิบัติงาน · D = กะเช้า · N = กะดึก · – = ไม่ได้มาปฏิบัติงาน · ช่วงวันที่เดียวกับตารางเวรด้านบน</p>
             <div class="overflow-x-auto">
               <table class="min-w-max w-full text-[10px] text-center border border-slate-300 border-collapse">
@@ -908,8 +931,12 @@
             </div>
           </div>
 
-          <div>
+          <div data-schedule-print-section="leaves">
             <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">3. รายการแจ้งคนลา (ขอสแปร์)</h3>
+            <div class="no-print flex justify-end gap-2 mb-2">
+              <button @click="printSchedule('leaves')" class="px-3 py-1 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold">พิมพ์หัวข้อ 3</button>
+              <button @click="exportScheduleSectionCsv('leaves')" class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">Export หัวข้อ 3</button>
+            </div>
             <table class="w-full text-[11px] text-left border border-slate-300 border-collapse">
               <thead class="bg-slate-100 font-bold">
                 <tr>
@@ -941,8 +968,12 @@
             </table>
           </div>
 
-          <div>
+          <div data-schedule-print-section="spare-log">
             <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">4. รายการสแปร์ที่มาปฏิบัติงาน</h3>
+            <div class="no-print flex justify-end gap-2 mb-2">
+              <button @click="printSchedule('spare-log')" class="px-3 py-1 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold">พิมพ์รายการสแปร์</button>
+              <button @click="exportScheduleSectionCsv('spare-log')" class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">Export รายการสแปร์</button>
+            </div>
             <table class="w-full text-[11px] text-left border border-slate-300 border-collapse">
               <thead class="bg-slate-100 font-bold">
                 <tr>
@@ -974,8 +1005,12 @@
             </table>
           </div>
 
-          <div>
+          <div data-schedule-print-section="reductions">
             <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">5. สรุปรายการลดจุดปฏิบัติงาน</h3>
+            <div class="no-print flex justify-end gap-2 mb-2">
+              <button @click="printSchedule('reductions')" class="px-3 py-1 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold">พิมพ์สรุปลดจุด</button>
+              <button @click="exportScheduleSectionCsv('reductions')" class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">Export สรุปลดจุด</button>
+            </div>
             <table class="w-full text-[11px] text-left border border-slate-300 border-collapse">
               <thead class="bg-rose-50 font-bold text-rose-950">
                 <tr>

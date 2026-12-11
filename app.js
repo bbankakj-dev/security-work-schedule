@@ -2718,8 +2718,19 @@ createApp({
       })));
     }));
 
-    function printSchedule() {
+    function printSchedule(section = '') {
       if (!isAdmin.value) return;
+      document.body.classList.remove('print-schedule-regular', 'print-schedule-spare-roster', 'print-schedule-leaves', 'print-schedule-spare-log', 'print-schedule-reductions');
+      document.body.classList.toggle('print-schedule-mode', !!section);
+      if (section) document.body.classList.add(`print-schedule-${section}`);
+      const cleanup = () => {
+        document.body.classList.remove('print-schedule-mode', 'print-schedule-regular', 'print-schedule-spare-roster', 'print-schedule-leaves', 'print-schedule-spare-log', 'print-schedule-reductions');
+        window.removeEventListener('afterprint', cleanup);
+      };
+      if (section) {
+        window.addEventListener('afterprint', cleanup, { once: true });
+        window.setTimeout(cleanup, 60000);
+      }
       window.print();
     }
 
@@ -2767,6 +2778,50 @@ createApp({
       const a = document.createElement('a');
       a.href = url;
       a.download = `schedule_${schedStartDate.value}_${schedEndDate.value}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function exportScheduleSectionCsv(section) {
+      if (!isAdmin.value) return;
+      const { days, rows, stats } = schedPrint.value;
+      const dayHeads = days.map(d => `${d.dayNumber}/${d.monthNumber} ${d.dayName}`);
+      const lines = [[`สรุปตารางเวรและสแปร์ · ${schedStartDate.value} ถึง ${schedEndDate.value}`]];
+      if (section === 'regular') {
+        lines.push(['1. ตารางเวรรวม และสรุปสแปร์รายวัน']);
+        lines.push(['No.', 'ตำแหน่ง', 'รหัส', 'ชื่อ-นามสกุล', ...dayHeads, 'D', 'N', 'H', 'R', 'รวมวัน']);
+        rows.forEach(r => lines.push([r.no, r.position, r.code || '-', r.name, ...r.shifts, r.d, r.n, r.h, r.r, r.workDays]));
+        lines.push([]);
+        [['D', 'กะเช้า'], ['N', 'กะดึก']].forEach(([k, label]) => {
+          lines.push([`${label}: ขอสแปร์`, ...stats.map(s => s ? s[k].requested : '')]);
+          lines.push([`${label}: สแปร์ที่มา`, ...stats.map(s => s ? s[k].arrived : '')]);
+          lines.push([`${label}: สถานะ`, ...stats.map(s => s && s[k].status !== 'none' ? spareStatusText(s[k]).replace(/[✓⚠️⏳]/g, '').trim() : '')]);
+        });
+      } else if (section === 'spare-roster') {
+        lines.push(['ตารางสแปร์ที่เข้าปฏิบัติงาน']);
+        lines.push(['No.', 'รหัส', 'ชื่อ-สกุล', ...dayHeads]);
+        schedSpareRoster.value.forEach(r => lines.push([r.no, r.code, r.name, ...r.shifts]));
+      } else if (section === 'leaves') {
+        lines.push(['3. รายการแจ้งคนลา (ขอสแปร์)']);
+        lines.push(['วันที่', 'กะ', 'รหัส', 'ชื่อ-สกุล', 'ตำแหน่ง', 'เหตุผล', 'ผู้บันทึก', 'เวลาบันทึก', 'แก้ไขล่าสุด', 'แก้ไขโดย']);
+        schedLeaveInRange.value.forEach(r => lines.push([r.date, r.shift, r.guardCode || '-', r.guardName, r.position, r.reason, r.loggedBy, formatActionTimestamp(r.timestamp), formatActionTimestamp(r.updatedAt), r.updatedBy || '']));
+      } else if (section === 'spare-log') {
+        lines.push(['รายการสแปร์ที่มาปฏิบัติงาน']);
+        lines.push(['วันที่', 'กะ', 'แทนจุด', 'รหัส', 'ชื่อ-สกุล', 'หมายเหตุ', 'ผู้บันทึก', 'เวลาบันทึก', 'แก้ไขล่าสุด', 'แก้ไขโดย']);
+        schedSpareInRange.value.forEach(r => lines.push([r.date, r.shift, r.positionText || '-', r.code || '-', r.name, r.note || '', r.loggedBy, formatActionTimestamp(r.timestamp), formatActionTimestamp(r.updatedAt || r.editedAt), r.updatedBy || r.editedBy || '']));
+      } else if (section === 'reductions') {
+        lines.push(['สรุปรายการลดจุดปฏิบัติงาน']);
+        lines.push(['วันที่', 'กะ', 'Dailywork', 'ตำแหน่ง', 'ผู้ปฏิบัติงาน / สถานะ']);
+        schedReductionsInRange.value.forEach(r => lines.push([r.date, r.shift, r.code, r.position || '-', r.label]));
+      } else return;
+      const csv = lines.map(line => line.map(csvCell).join(',')).join('\r\n');
+      const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `schedule_${section}_${schedStartDate.value}_${schedEndDate.value}.csv`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -4251,6 +4306,7 @@ createApp({
       printSchedule,
       buildScheduleCsv,
       exportScheduleCsv,
+      exportScheduleSectionCsv,
       cloudStatus,
       authReady,
       migrateLocalToCloud,
