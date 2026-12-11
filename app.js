@@ -1977,7 +1977,8 @@ createApp({
       const board = ctx && idx >= 0
         ? buildDayShiftBoard(d, f.date, f.shift, rows, idx, editRecord ? editRecord.id : null)
         : null;
-      if (!board || !board.openSlots.some(slot => Number(slot.no) === posNo)) {
+      const targetSlot = board && board.openSlots.find(slot => Number(slot.no) === posNo);
+      if (!targetSlot) {
         const assigned = spareArrivals.value.find(a => a.date === f.date && a.shift === f.shift && Number(a.positionNo) === posNo);
         const swapped = positionSwaps.value.find(s => s.date === f.date && s.shift === f.shift && Number(s.toPositionNo) === posNo);
         const occupant = assigned ? `สแปร์ "${assigned.name}"` : (swapped ? `รปภ.ประจำ "${swapped.fromGuardName}"` : `ตำแหน่ง ${posRow.position}`);
@@ -1986,7 +1987,7 @@ createApp({
       }
       const candidateRecord = {
         ...(editRecord || {}), date: f.date, shift: f.shift, positionName: posRow.position,
-        code: (f.code || '').trim(), name
+        dailywork: targetSlot.dailywork || '', code: (f.code || '').trim(), name
       };
       const dup = spareArrivals.value.some(a => a.id !== (editRecord && editRecord.id) && a.date === f.date && a.shift === f.shift && sparePersonMatches(a, candidateRecord));
       if (dup) {
@@ -2022,6 +2023,7 @@ createApp({
       if (editRecord) {
         Object.assign(editRecord, {
           date: f.date, shift: f.shift, type: SPARE_TYPE, positionNo: posNo,
+          dailywork: targetSlot.dailywork || '',
           positionText: spotText(posRow), positionName: posRow.position,
           positionPerson: posRow.isReliefPool ? 'โควตาสแปร์' : (posRow.isSpare ? 'ตำแหน่งว่าง' : posRow.name),
           code: (f.code || '').trim(), name, note: (f.note || '').trim(),
@@ -2040,6 +2042,7 @@ createApp({
         shift: f.shift,
         type: SPARE_TYPE,
         positionNo: posNo,
+        dailywork: targetSlot.dailywork || '',
         positionText: spotText(posRow),
         positionName: posRow.position,
         positionPerson: posRow.isReliefPool ? 'โควตาสแปร์' : (posRow.isSpare ? 'ตำแหน่งว่าง' : posRow.name),
@@ -2268,9 +2271,10 @@ createApp({
           const isLeave = !r.isSpare && (recordedLeaveShift === shiftType || (s === 'L' && leaveShiftOf(r, date, dateString) === shiftType));
           const isWorkingHere = !r.isSpare && (shiftType === 'N' ? s === 'N' : (s === 'D' || s === 'PH')) && !isMovedOut && !isLeave;
           const isVacantSched = r.isSpare && (shiftType === 'N' ? s === 'N' : (s === 'D' || s === 'PH'));
-          const prio = (swIn || spIn || isWorkingHere) ? 0
+          const basePrio = isWorkingHere ? 0
             : (isLeave ? 1 : (isVacantSched ? 2 : (isMovedOut ? 3 : (s === 'H' ? 4 : 5))));
-          return { r, s, swIn, spIn, isMovedOut, isWorkingHere, isLeave, isVacantSched, prio };
+          const prio = (swIn || spIn) ? 0 : basePrio;
+          return { r, s, swIn, spIn, isMovedOut, isWorkingHere, isLeave, isVacantSched, prio, basePrio };
         });
 
         cands.sort((a, b) => a.prio - b.prio || a.r.no - b.r.no);
@@ -2284,10 +2288,40 @@ createApp({
           }
         });
 
+        // Keep an incoming worker's chosen Dailywork code. Legacy assignments
+        // without a saved code recover it from the order before the worker was moved to the front.
+        const originalOrder = [...cands].sort((a, b) => a.basePrio - b.basePrio || a.r.no - b.r.no);
+        const legacyIncomingCodes = new Map();
+        originalOrder.slice(0, g.count).forEach((c, index) => {
+          const incoming = c.swIn || c.spIn;
+          if (incoming && !incoming.dailywork) legacyIncomingCodes.set(Number(c.r.no), g.slotCodes[index] || '');
+        });
+        const incomingCodeFor = c => {
+          const incoming = c.swIn || c.spIn;
+          return incoming && (incoming.dailywork || legacyIncomingCodes.get(Number(c.r.no)));
+        };
+        const reservedCodes = new Set(picked
+          .map(incomingCodeFor)
+          .filter(code => code && g.slotCodes.includes(code)));
+        const usedCodes = new Set();
+        let nextCodeIndex = 0;
+        const dailyworkByRow = new Map();
+        picked.forEach(c => {
+          const savedCode = incomingCodeFor(c);
+          let dailywork = savedCode && g.slotCodes.includes(savedCode) && !usedCodes.has(savedCode) ? savedCode : '';
+          if (!dailywork) {
+            while (nextCodeIndex < g.slotCodes.length
+              && (reservedCodes.has(g.slotCodes[nextCodeIndex]) || usedCodes.has(g.slotCodes[nextCodeIndex]))) nextCodeIndex++;
+            dailywork = g.slotCodes[nextCodeIndex++] || '';
+          }
+          if (dailywork) usedCodes.add(dailywork);
+          dailyworkByRow.set(Number(c.r.no), dailywork);
+        });
+
         picked.forEach((c, slotIndex) => {
           const { r, s, swIn, spIn, isMovedOut, isWorkingHere, isLeave } = c;
           const posLabel = r.position;
-          const dailywork = g.slotCodes[slotIndex] || '';
+          const dailywork = dailyworkByRow.get(Number(r.no)) || g.slotCodes[slotIndex] || '';
           if (swIn) {
             occupiedNos.add(r.no);
             slots.push({
@@ -2972,6 +3006,7 @@ createApp({
         neededTargets = board.openSlots.map(sl => ({
           no: sl.no,
           position: sl.position,
+          dailywork: sl.dailywork || '',
           label: sl.label
         }));
       }
@@ -3050,6 +3085,7 @@ createApp({
         fromPositionName: fromRow.position,
         toPositionNo: toNo,
         toPositionName: toRow.isReliefPool ? 'Spare Relief Pool' : toRow.position,
+        dailywork: (swapOptions.value.neededTargets.find(target => Number(target.no) === toNo) || {}).dailywork || '',
         toPersonName: toRow.isSpare ? 'ตำแหน่งว่าง' : toRow.name,
         note: (f.note || '').trim(),
         loggedBy: currentUser.value ? currentUser.value.name : 'Supervisor',
