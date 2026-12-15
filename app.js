@@ -705,7 +705,8 @@ createApp({
           next[key] = { codes, staffByCode };
           reducedWorkers[shift] = codes.map(code => {
             const no = Number(staffByCode[code]);
-            const worker = ctx.rows.find(row => Number(row.no) === no);
+            const workerRow = ctx.rows.find(row => Number(row.no) === no);
+            const worker = workerRow && rowOnDate(workerRow, date);
             return { code, name: worker ? worker.name : 'ไม่มีคนประจำลงจุดนี้' };
           });
         } else delete next[key];
@@ -900,6 +901,13 @@ createApp({
       const idx = permanentStaff.value.findIndex(s => s.no === editingStaff.value.no);
       if (idx !== -1) {
         const existing = permanentStaff.value[idx];
+        if (existing.isVacant) {
+          const clash = formerStaff.value.find(p => Number(p.no) === Number(existing.no) && p.endDate && p.endDate >= editingStaff.value.startDate);
+          if (clash) {
+            alert(`⚠️ วันที่เริ่มงานต้องอยู่หลังวันที่สิ้นสุดงานของ ${clash.name} (${clash.endDate}) ในตำแหน่งเดียวกัน กรุณาตรวจสอบวันที่เริ่มงาน`);
+            return;
+          }
+        }
         if (!existing.isVacant && (existing.code !== editingStaff.value.code.trim() || existing.name !== editingStaff.value.name.trim())) {
           alert('⚠️ ห้ามเขียนทับข้อมูลบุคคลเดิม กรุณาใช้ “สิ้นสุดการจ้าง” เพื่อเก็บประวัติก่อน แล้วจึงบรรจุพนักงานใหม่ในตำแหน่งว่าง');
           return;
@@ -959,24 +967,13 @@ createApp({
       alert(`✅ เก็บประวัติ ${record.name} แล้ว และปรับตำแหน่ง No.${staff.no} เป็นตำแหน่งว่าง`);
     }
 
-    // ซิงก์ ตำแหน่ง/รหัส/ชื่อ/สถานะว่าง จากทะเบียน รปภ.ประจำ ลงในแถวตารางเวร
+    // ซิงก์ ตำแหน่ง/รหัส/ชื่อ/สถานะว่าง จากทะเบียน รปภ.ประจำ ลงในแถวตารางเวร (รองรับหลายคนในตำแหน่งเดียวกันภายในรอบ)
     function syncRowsWithRoster(rows) {
       const cycleDays = getCycleDays(currentCycle.value);
-      const cycleStartDate = cycleDays[0]?.dateString || '';
-      const cycleEndDate = cycleDays[cycleDays.length - 1]?.dateString || cycleStartDate;
       permanentStaff.value.forEach(p => {
         const row = rows.find(s => s.no === p.no);
         if (!row) return;
-        // ถ้าตำแหน่งถูกทำให้ว่าง ให้คงพนักงานที่มีช่วงจ้างงานทับกับรอบนี้ไว้ในตารางย้อนหลัง
-        const person = p.isVacant && cycleStartDate
-          ? staffForCycleRange(p, cycleStartDate, cycleEndDate)
-          : p;
-        row.position = p.position;
-        row.code = person.isVacant ? '' : (person.code || '');
-        row.name = person.isVacant ? `[ตำแหน่งว่าง - รอสแปร์]` : person.name;
-        row.startDate = person.isVacant ? '' : (person.startDate || '');
-        row.endDate = person.isVacant ? '' : (person.endDate || '');
-        row.isSpare = !!person.isVacant;
+        applyRosterSegmentsToRow(row, p, cycleDays);
       });
     }
 
@@ -986,45 +983,110 @@ createApp({
       if (!CLOUD_ENABLED) saveSchedule();
     }
 
-    function staffForCycleSlot(slot, dateString) {
-      const candidates = formerStaff.value.filter(person => Number(person.no) === Number(slot.no)
-        && person.startDate && person.startDate <= dateString && (!person.endDate || person.endDate >= dateString));
-      if (!slot.isVacant && slot.startDate && slot.startDate <= dateString) candidates.push(slot);
-      candidates.sort((a, b) => String(b.startDate || '').localeCompare(String(a.startDate || '')));
-      if (candidates.length) return candidates[0];
-      if (slot.isVacant || (slot.startDate && slot.startDate > dateString)) return { ...slot, isVacant: true, name: '', code: '', startDate: '', endDate: '' };
-      return slot;
+    // =========================================================================
+    // ช่วงการครองตำแหน่งในรอบ (รองรับคนเข้า/ออกกลางรอบ)
+    // 1 ตำแหน่ง (slot) ในรอบหนึ่งอาจมีหลายคนต่อเนื่องกัน เช่น A ถึง 5 ธ.ค. → ว่าง → B ตั้งแต่ 10 ธ.ค.
+    // ตารางเวรยังเก็บ 1 แถวต่อตำแหน่ง (แพทเทิร์นกะเป็นของตำแหน่ง) แต่ "ใครทำ" ดูจาก row.segments ตามวันที่
+    // =========================================================================
+    const SEGMENT_FAR_PAST = '0000-01-01';
+    function buildSlotSegments(slot, cycleDays) {
+      const people = formerStaff.value
+        .filter(p => Number(p.no) === Number(slot.no))
+        .map((p, i) => ({ ...p, _order: i + 1 }));
+      if (!slot.isVacant) people.push({ ...slot, endDate: '', _order: 0 }); // คนปัจจุบันมาก่อนในลำดับเสมอกัน
+      const personKey = p => `${String(p.code || '').trim()}|${String(p.name || '').trim()}|${p.startDate || ''}`;
+      const segs = [];
+      cycleDays.forEach(day => {
+        const ds = day.dateString;
+        const cands = people.filter(p => (p.startDate || SEGMENT_FAR_PAST) <= ds && (!p.endDate || p.endDate >= ds));
+        // ถ้าช่วงเวลาซ้อนกัน คนที่เริ่มงานทีหลังสุดถือว่าครองตำแหน่ง
+        cands.sort((a, b) => String(b.startDate || SEGMENT_FAR_PAST).localeCompare(String(a.startDate || SEGMENT_FAR_PAST)) || a._order - b._order);
+        const p = cands[0] || null;
+        const key = p ? personKey(p) : 'VACANT';
+        const last = segs[segs.length - 1];
+        if (last && last.key === key) { last.endDate = ds; return; }
+        segs.push(p
+          ? { key, isVacant: false, code: p.code || '', name: p.name || '', position: p.position || slot.position,
+              workHoursType: p.workHoursType || slot.workHoursType, empStart: p.startDate || '', empEnd: p.endDate || '', startDate: ds, endDate: ds }
+          : { key, isVacant: true, code: '', name: '[ตำแหน่งว่าง - รอสแปร์]', position: slot.position,
+              workHoursType: slot.workHoursType, empStart: '', empEnd: '', startDate: ds, endDate: ds });
+      });
+      return segs;
     }
 
-    // หากตำแหน่งว่าง ณ วันแรกของรอบ แต่มีการบรรจุพนักงานระหว่างรอบ ให้ผูกพนักงานกับแถวนั้น
-    // แล้วใช้ startDate/endDate จำกัดวันที่นับกะ
-    function staffForCycleRange(slot, startDate, endDate) {
-      const atStart = staffForCycleSlot(slot, startDate);
-      if (!atStart.isVacant) return atStart;
-      const candidates = formerStaff.value.filter(person => Number(person.no) === Number(slot.no)
-        && person.startDate && person.startDate > startDate && person.startDate <= endDate
-        && (!person.endDate || person.endDate >= startDate));
-      if (!slot.isVacant && slot.startDate && slot.startDate > startDate && slot.startDate <= endDate) candidates.push(slot);
-      candidates.sort((a, b) => String(a.startDate || '').localeCompare(String(b.startDate || '')));
-      return candidates[0] || atStart;
+    function applyRosterSegmentsToRow(row, slot, cycleDays) {
+      const segs = buildSlotSegments(slot, cycleDays);
+      row.segments = segs;
+      if (!segs.length) return;
+      if (segs.length === 1) {
+        const seg = segs[0];
+        row.position = seg.position || slot.position;
+        row.code = seg.isVacant ? '' : seg.code;
+        row.name = seg.name;
+        row.startDate = seg.isVacant ? '' : seg.empStart;
+        row.endDate = seg.isVacant ? '' : seg.empEnd;
+        row.isSpare = seg.isVacant;
+        row.workHoursType = seg.workHoursType || row.workHoursType;
+        return;
+      }
+      // หลายคนในรอบเดียว: ฟิลด์ระดับแถวเป็นข้อมูลของคนล่าสุด (ใช้เป็นค่าอ้างอิง) ส่วนการคำนวณรายวันใช้ rowOnDate()
+      const main = [...segs].reverse().find(seg => !seg.isVacant) || segs[segs.length - 1];
+      row.position = slot.position;
+      row.code = main.isVacant ? '' : main.code;
+      row.name = main.name;
+      row.startDate = '';
+      row.endDate = '';
+      row.isSpare = segs.every(seg => seg.isVacant);
+      row.workHoursType = main.workHoursType || row.workHoursType;
     }
+
+    // มุมมองของแถวตำแหน่ง ณ วันที่หนึ่ง (ชื่อ/รหัส/สถานะว่างตามผู้ครองตำแหน่งวันนั้น)
+    function rowOnDate(row, dateString) {
+      const segs = row && row.segments;
+      if (!segs || segs.length < 2 || !dateString) return row;
+      const seg = segs.find(x => dateString >= x.startDate && dateString <= x.endDate);
+      if (!seg) return row;
+      return {
+        ...row, segments: null, position: seg.position || row.position, code: seg.code, name: seg.name,
+        isSpare: seg.isVacant, startDate: '', endDate: '', workHoursType: seg.workHoursType || row.workHoursType
+      };
+    }
+
+    // แยกแถวตำแหน่งเป็นรายบุคคล (ตำแหน่งที่มีคนเดียวคืนแถวเดิม / มีหลายคนในรอบคืนแถวจำลองจำกัดวันตามช่วงที่ครองตำแหน่ง)
+    function personRowsOf(row) {
+      const segs = row && row.segments;
+      if (!segs || segs.length < 2) return [row];
+      return segs.map((seg, i) => ({
+        ...row, segments: null, key: `${row.no}#${i}`, segIndex: i,
+        position: seg.position || row.position, code: seg.code, name: seg.name, isSpare: seg.isVacant,
+        startDate: '', endDate: '', segStart: seg.startDate, segEnd: seg.endDate,
+        workHoursType: seg.workHoursType || row.workHoursType
+      }));
+    }
+
+    function samePerson(a, b) {
+      const ca = String(a.code || '').trim(), cb = String(b.code || '').trim();
+      if (ca && cb) return ca === cb;
+      return String(a.name || '').trim() === String(b.name || '').trim();
+    }
+
+    // หาแถวตำแหน่งที่บุคคลนี้ครองอยู่ในวันที่ระบุ (ใช้คำนวณ GDDL ข้ามรอบ/ข้ามตำแหน่ง)
+    function findPersonRow(rows, person, dateString) {
+      for (const r of rows) {
+        const eff = rowOnDate(r, dateString);
+        if (!eff.isSpare && samePerson(eff, person)) return r;
+      }
+      return null;
+    }
+
     function applyRosterHistoryToCycle(rows, cycle) {
       const days = getCycleDays(cycle);
       if (!days.length) return rows;
-      const snapshotDate = days[0].dateString;
-      const cycleEndDate = days[days.length - 1].dateString;
       rows.forEach(row => {
         if (row.no < 1 || row.no > 39) return;
         const slot = permanentStaff.value.find(person => Number(person.no) === Number(row.no));
         if (!slot) return;
-        const person = staffForCycleRange(slot, snapshotDate, cycleEndDate);
-        row.position = person.position || row.position;
-        row.code = person.isVacant ? '' : (person.code || '');
-        row.name = person.isVacant ? '[ตำแหน่งว่าง - รอสแปร์]' : person.name;
-        row.startDate = person.isVacant ? '' : (person.startDate || '');
-        row.endDate = person.isVacant ? '' : (person.endDate || '');
-        row.isSpare = !!person.isVacant;
-        row.workHoursType = person.workHoursType || row.workHoursType;
+        applyRosterSegmentsToRow(row, slot, days);
       });
       return rows;
     }
@@ -1225,29 +1287,25 @@ createApp({
     function buildCycleRows(cycle) {
       const cycleDays = getCycleDays(cycle);
 
-      const cycleStartDate = cycleDays[0]?.dateString || fmtDate(new Date());
-      const cycleEndDate = cycleDays[cycleDays.length - 1]?.dateString || cycleStartDate;
       const rows = permanentStaff.value.map((slot, idx) => {
-        const staff = cycle.id === currentCycle.value.id
-          ? (slot.isVacant ? staffForCycleRange(slot, cycleStartDate, cycleEndDate) : slot)
-          : staffForCycleRange(slot, cycleStartDate, cycleEndDate);
         // ลำดับใน permanentStaff ตรงกับแถวใน Draft (No.1 = แถว 1 ... No.39 = แถว 39)
         const shifts = cycleDays.map(d => getPatternShift(idx, d.date));
-
-        return {
-          id: staff.no,
-          no: staff.no,
-          position: staff.position,
-          code: staff.code,
-          name: staff.isVacant ? `[ตำแหน่งว่าง - รอสแปร์]` : staff.name,
-          startDate: staff.isVacant ? '' : (staff.startDate || ''),
-          endDate: staff.isVacant ? '' : (staff.endDate || ''),
-          isSpare: staff.isVacant,
-          workHoursType: staff.workHoursType,
+        const row = {
+          id: slot.no,
+          no: slot.no,
+          position: slot.position,
+          code: slot.code,
+          name: slot.name,
+          startDate: '',
+          endDate: '',
+          isSpare: !!slot.isVacant,
+          workHoursType: slot.workHoursType,
           replacementName: null,
           replacementType: null,
           shifts
         };
+        applyRosterSegmentsToRow(row, slot, cycleDays);
+        return row;
       });
 
       // Add Row 40 Relief Pool
@@ -1436,11 +1494,23 @@ createApp({
       showLeaveModal.value = true;
     }
 
+    // รายชื่อผู้ครองตำแหน่ง ณ วันที่ลา (กรณีคนเข้า/ออกกลางรอบ จะได้ตัวคนที่ถูกต้องของวันนั้น)
+    const leavePeopleOnDate = computed(() => {
+      const f = leaveForm.value;
+      const d = f.date ? parseDate(f.date) : null;
+      if (!d || isNaN(d.getTime())) return [];
+      const ctx = getCycleContext(cycleIdForDate(d));
+      if (!ctx) return [];
+      return ctx.rows.filter(r => r.no >= 1 && r.no <= 39).map(r => rowOnDate(r, f.date)).filter(r => !r.isSpare)
+        .map(r => ({ no: r.no, code: r.code || '', name: r.name, position: r.position }));
+    });
+
     function onLeaveGuardChange() {
-      const staff = permanentStaff.value.find(s => s.no === leaveForm.value.guardNo);
-      if (staff) {
-        leaveForm.value.guardCode = staff.code;
-        leaveForm.value.guardName = staff.name;
+      const person = leavePeopleOnDate.value.find(p => Number(p.no) === Number(leaveForm.value.guardNo))
+        || permanentStaff.value.find(s => s.no === leaveForm.value.guardNo);
+      if (person) {
+        leaveForm.value.guardCode = person.code;
+        leaveForm.value.guardName = person.name;
       }
     }
 
@@ -1515,6 +1585,15 @@ createApp({
         return;
       }
 
+      // ตำแหน่งที่เปลี่ยนคนกลางรอบ: ผู้ลาต้องตรงกับผู้ครองตำแหน่งในวันที่ลา
+      if (row.segments && row.segments.length > 1) {
+        const onDay = rowOnDate(row, f.date);
+        if (onDay.isSpare) { alert(`⚠️ วันที่ ${f.date} ตำแหน่ง No.${f.guardNo} เป็นตำแหน่งว่าง ไม่มีผู้ปฏิบัติงานให้บันทึกลา`); return; }
+        if (!samePerson(onDay, { code: f.guardCode, name: f.guardName })) {
+          alert(`⚠️ วันที่ ${f.date} ผู้ครองตำแหน่ง No.${f.guardNo} คือ ${onDay.name} (${onDay.code || '-'}) ไม่ตรงกับผู้ลาที่เลือก กรุณาเลือกใหม่`);
+          return;
+        }
+      }
       const prevShift = getEffectiveShift(row, dayIdx, f.date);
       if (prevShift === 'H') {
         alert(`⚠️ วันที่ ${f.date} เป็นวันหยุด (H) ของ ${f.guardName} อยู่แล้ว`);
@@ -2418,7 +2497,8 @@ createApp({
       const d = parseDate(f.date);
       const ctx = !isNaN(d.getTime()) ? getCycleContext(cycleIdForDate(d)) : null;
       const rows = ctx ? ctx.rows : scheduleData.value;
-      const posRow = rows.find(r => r.no === posNo);
+      const posRowRaw = rows.find(r => r.no === posNo);
+      const posRow = posRowRaw && rowOnDate(posRowRaw, f.date);
       if (!posRow) {
         alert('⚠️ ไม่พบตำแหน่งที่เลือก');
         return;
@@ -2553,8 +2633,11 @@ createApp({
     // รายการลาเป็นข้อมูลอ้างอิงร่วมสำหรับทุกหน้าที่คำนวณกะ เพื่อให้ตรงกันแม้เอกสารตารางเวรซิงก์ช้า
     function getEffectiveShift(row, dayIdx, dateString, ignoreDailyReduction = false) {
       if (!row || !Array.isArray(row.shifts)) return null;
-      if (!row.isSpare && dateString && ((row.startDate && dateString < row.startDate) || (row.endDate && dateString > row.endDate))) return null;
-      if (!row.isSpare && leaveShiftIndex.value[`${row.no}|${dateString}`]) return 'L';
+      // แถวจำลองรายบุคคล (personRowsOf) จำกัดวันตามช่วงที่ครองตำแหน่ง
+      if (dateString && ((row.segStart && dateString < row.segStart) || (row.segEnd && dateString > row.segEnd))) return null;
+      const eff = rowOnDate(row, dateString);
+      if (!eff.isSpare && dateString && ((eff.startDate && dateString < eff.startDate) || (eff.endDate && dateString > eff.endDate))) return null;
+      if (!eff.isSpare && leaveShiftIndex.value[`${row.no}|${dateString}`]) return 'L';
       const scheduledShift = row.shifts[dayIdx] ?? null;
       const reducedShift = (scheduledShift === 'D' || scheduledShift === 'PH') ? 'D' : (scheduledShift === 'N' ? 'N' : null);
       if (!ignoreDailyReduction && reducedShift && getReducedPostCodeForStaff(dateString, reducedShift, row.no)) return 'R';
@@ -2695,6 +2778,7 @@ createApp({
     // สร้างบอร์ดตำแหน่งคงที่ของ 1 วัน/กะ: จับคู่คนประจำ, สลับจุด, และสแปร์ ลงในช่องที่ Fix ไว้
     // คืน: { slots, openSlots, occupiedNos, excessWorkers }
     function buildDayShiftBoard(date, dateString, shiftType, rows, dayIdx, excludeSpareId = null, reductionOverride = null, ignoreDailyReduction = false) {
+      rows = rows.map(r => rowOnDate(r, dateString)); // ผู้ครองตำแหน่งตามวัน (รองรับคนเข้า/ออกกลางรอบ)
       const resolved = resolveDayShiftSwaps(dateString, shiftType);
       const arrs = (arrivalsIndex.value[`${dateString}|${shiftType}`] || []).filter(a => String(a.id) !== String(excludeSpareId));
       const spareByPosNo = new Map();
@@ -2790,6 +2874,7 @@ createApp({
               position: posLabel,
               dailywork,
               kind: 'swapped_in',
+              groupKey: g.key,
               leaveName: isLeave ? (r.name || '') : '',
               swapNote: `ย้ายมาจาก ${swIn.fromPositionName} (${swIn.fromGuardName})`
             });
@@ -2802,6 +2887,7 @@ createApp({
               position: posLabel,
               dailywork,
               kind: 'spare_in',
+              groupKey: g.key,
               leaveName: isLeave ? (r.name || '') : '',
               swapNote: `สแปร์เข้าแทน (${spIn.name})`
             });
@@ -2814,6 +2900,7 @@ createApp({
               position: posLabel,
               dailywork,
               kind: 'regular',
+              groupKey: g.key,
               leaveName: '',
               swapNote: ''
             });
@@ -2831,6 +2918,7 @@ createApp({
               position: posLabel,
               dailywork,
               kind,
+              groupKey: g.key,
               leaveName: isLeave ? (r.name || '') : '',
               swapNote,
               statusTag,
@@ -2990,48 +3078,35 @@ createApp({
     const billingGuardSummaries = computed(() => {
       const ctxCache = {};
       const ctxFor = id => (id in ctxCache ? ctxCache[id] : (ctxCache[id] = getCycleContext(id)));
+      const acc = new Map();
 
-      return scheduleData.value.map(guard => {
-        let dayShifts = 0;
-        let nightShifts = 0;
-        let offDays = 0;
-        let reducedDays = 0;
-        let phDays = 0;
-        let totalHours = 0;
-
-        billingDays.value.forEach(bDay => {
-          // ใช้ตารางของรอบที่วันนั้นสังกัดอยู่ ไม่ผูกกับรอบที่เลือกบนหน้าจอ (ช่วงวางบิลข้ามรอบได้)
-          const ctx = ctxFor(cycleIdForDate(bDay.date));
-          if (!ctx) return;
-          const row = ctx.rows.find(r => r.no === guard.no);
-          if (!row) return;
-          const idx = utcDayNum(bDay.date.getFullYear(), bDay.date.getMonth(), bDay.date.getDate()) - ctx.startDayNum;
+      // วนตามวัน: ผู้ครองตำแหน่งของแต่ละวัน (รองรับคนเข้า/ออกกลางรอบ และข้ามรอบเงินเดือน)
+      billingDays.value.forEach(bDay => {
+        const ctx = ctxFor(cycleIdForDate(bDay.date));
+        if (!ctx) return;
+        const idx = utcDayNum(bDay.date.getFullYear(), bDay.date.getMonth(), bDay.date.getDate()) - ctx.startDayNum;
+        ctx.rows.forEach(row => {
+          const eff = rowOnDate(row, bDay.dateString);
+          const key = `${row.no}|${eff.isSpare ? 'VACANT' : `${eff.code || ''}|${eff.name || ''}`}`;
+          let sum = acc.get(key);
+          if (!sum) {
+            sum = { key, no: row.no, position: eff.position, code: eff.code, name: eff.name, isSpare: eff.isSpare, isReliefPool: row.isReliefPool,
+              dayShifts: 0, nightShifts: 0, offDays: 0, reducedDays: 0, phDays: 0, totalWorkDays: 0, totalHours: 0 };
+            acc.set(key, sum);
+          }
           const shift = getEffectiveShift(row, idx, bDay.dateString);
-
-          if (shift === 'D') dayShifts++;
-          else if (shift === 'N') nightShifts++;
-          else if (shift === 'H') offDays++;
-          else if (shift === 'R') reducedDays++;
-          else if (shift === 'PH') phDays++;
-          totalHours += shiftHours(guard.position, shift);
+          if (shift === 'D') sum.dayShifts++;
+          else if (shift === 'N') sum.nightShifts++;
+          else if (shift === 'H') sum.offDays++;
+          else if (shift === 'R') sum.reducedDays++;
+          else if (shift === 'PH') sum.phDays++;
+          sum.totalHours += shiftHours(eff.position, shift);
         });
-
-        return {
-          no: guard.no,
-          position: guard.position,
-          code: guard.code,
-          name: guard.name,
-          isSpare: guard.isSpare,
-          isReliefPool: guard.isReliefPool,
-          dayShifts,
-          nightShifts,
-          offDays,
-          reducedDays,
-          phDays,
-          totalWorkDays: dayShifts + nightShifts + phDays,
-          totalHours
-        };
       });
+
+      return [...acc.values()].sort((a, b) => a.no - b.no).map(sum => ({
+        ...sum, totalWorkDays: sum.dayShifts + sum.nightShifts + sum.phDays
+      }));
     });
 
     const billingSpareDispatches = computed(() => {
@@ -3101,20 +3176,27 @@ createApp({
         return { ctx, idx };
       });
 
-      const rows = scheduleData.value.map(g => {
-        const shifts = cells.map((c, cellIdx) => {
-          if (!c) return '-';
-          const r = c.ctx.byNo[g.no];
-          return (r && getEffectiveShift(r, c.idx, days[cellIdx].dateString)) || '-';
+      // วนตามวัน: บุคคลที่ครองตำแหน่งแต่ละวัน (ตำแหน่งที่เปลี่ยนคนกลางช่วงจะแยกเป็นหลายแถว)
+      const personMap = new Map();
+      cells.forEach((c, cellIdx) => {
+        if (!c) return;
+        const dateString = days[cellIdx].dateString;
+        c.ctx.rows.forEach(r => {
+          const eff = rowOnDate(r, dateString);
+          const key = `${r.no}|${eff.isSpare ? 'VACANT' : `${eff.code || ''}|${eff.name || ''}`}`;
+          let p = personMap.get(key);
+          if (!p) {
+            p = { key, no: r.no, position: eff.position, code: eff.code, name: eff.name, isSpare: eff.isSpare, isReliefPool: r.isReliefPool, shifts: days.map(() => '-') };
+            personMap.set(key, p);
+          }
+          p.shifts[cellIdx] = getEffectiveShift(r, c.idx, dateString) || '-';
         });
-        const cnt = ch => shifts.filter(x => x === ch).length;
-        const d = cnt('D'), n = cnt('N'), ph = cnt('PH');
-        return {
-          no: g.no, position: g.position, code: g.code, name: g.name, isSpare: g.isSpare, isReliefPool: g.isReliefPool,
-          shifts, d, n, ph, h: cnt('H'), r: cnt('R'), l: cnt('L'), workDays: d + n + ph
-        };
       });
-
+      const rows = [...personMap.values()].sort((a, b) => a.no - b.no).map(p => {
+        const cnt = ch => p.shifts.filter(x => x === ch).length;
+        const d = cnt('D'), n = cnt('N'), ph = cnt('PH');
+        return { ...p, d, n, ph, h: cnt('H'), r: cnt('R'), l: cnt('L'), workDays: d + n + ph };
+      });
       const stats = days.map((day, i) => {
         const c = cells[i];
         if (!c) return null;
@@ -3318,6 +3400,19 @@ createApp({
     const signRangeDays = computed(() => signRange.value.days);
     const signRangeTruncated = computed(() => signRange.value.truncated);
 
+    // ลำดับชั้นการดันตำแหน่ง (บนลงล่าง): Site M/Fireman > Senior > Sup > Asst > Emergency Driver > Guard > Admin
+    // CCTV และ Reception เป็นตำแหน่งเฉพาะ ไม่เสนออัตโนมัติ (ให้ Site เป็นผู้เลือกคนเอง)
+    const SIGN_RANK = { siteManager: 0, fireman: 0, seniorSup: 1, supervisor: 2, asstSup: 3, driver: 4, guard: 5, admin1: 6, admin2: 6 };
+    function signSuggestSlot(groups, openSlots, usedTargets, worker) {
+      const group = groups.find(g => g.match(worker));
+      const workerRank = group ? SIGN_RANK[group.key] : undefined;
+      if (workerRank === undefined) return null;
+      const options = openSlots
+        .filter(slot => !usedTargets.has(slot.no) && SIGN_RANK[slot.groupKey] !== undefined && SIGN_RANK[slot.groupKey] >= workerRank)
+        .sort((a, b) => (SIGN_RANK[a.groupKey] - workerRank) - (SIGN_RANK[b.groupKey] - workerRank));
+      return options[0] || null;
+    }
+
     const signSheets = computed(() => {
       return signRangeDays.value.map(day => {
         const date = day.date;
@@ -3339,7 +3434,7 @@ createApp({
           board.excessWorkers.forEach(w => {
             const key = `${day.dateString}|${t}|${w.no}`;
             const hasManualChoice = Object.prototype.hasOwnProperty.call(signReassignments.value, key);
-            const suggested = board.openSlots.find(slot => !usedTargets.has(slot.no));
+            const suggested = signSuggestSlot(getFixedSlotGroups(date, t), board.openSlots, usedTargets, w);
             const selectedNo = hasManualChoice
               ? (signReassignments.value[key] === '' ? '' : Number(signReassignments.value[key]))
               : (suggested ? suggested.no : '');
@@ -3360,7 +3455,7 @@ createApp({
             out.review[t].push(item);
             out.notes[t].push(assigned
               ? `⚠️ ตรวจยืนยัน: ${w.name} (${w.position}) → ${target.position} ${target.dailywork ? '(' + target.dailywork + ')' : ''}`
-              : `⚠️ ไม่มีตำแหน่งว่างรองรับ ${w.name} (${w.position}) — กรุณาตรวจสอบก่อนพิมพ์`);
+              : `⚠️ ยังไม่มีจุดที่ระบบเสนอให้ ${w.name} (${w.position}) — ให้ Site เลือกจุดเอง หรือทำรายการสลับจุดก่อนพิมพ์`);
           });
           out[t].forEach((r, i) => {
             const n = i + 1;
@@ -3566,7 +3661,8 @@ createApp({
       const resolved = f.date ? resolveDayShiftSwaps(f.date, shiftType) : { movedOut: new Set(), movedInByTarget: new Map() };
 
       const workingGuards = [];
-      rows.forEach(r => {
+      rows.forEach(rawRow => {
+        const r = rowOnDate(rawRow, f.date);
         if (idx < 0 || !r.shifts || idx >= r.shifts.length) return;
         const s = getEffectiveShift(r, idx, f.date);
         const rowShift = s === 'N' ? 'N' : (s === 'D' || s === 'PH') ? 'D' : (s === 'L' ? leaveShiftOf(r, d, f.date) : null);
@@ -3629,8 +3725,10 @@ createApp({
       const d = parseDate(f.date);
       const ctx = getCycleContext(cycleIdForDate(d));
       const rows = ctx ? ctx.rows : scheduleData.value;
-      const fromRow = rows.find(r => r.no === fromNo);
-      const toRow = rows.find(r => r.no === toNo);
+      const fromRaw = rows.find(r => r.no === fromNo);
+      const toRaw = rows.find(r => r.no === toNo);
+      const fromRow = fromRaw && rowOnDate(fromRaw, f.date);
+      const toRow = toRaw && rowOnDate(toRaw, f.date);
       if (!fromRow || !toRow) { alert('⚠️ ไม่พบข้อมูลพนักงานหรือตำแหน่งที่เลือก'); return; }
 
       const alreadyFrom = positionSwaps.value.find(s => s.date === f.date && s.shift === f.shift && Number(s.fromGuardNo) === fromNo);
@@ -3704,7 +3802,11 @@ createApp({
       holidayWage: 400,        // วันหยุดนักขัตฤกษ์ (เรทอัตราค่าแรงขั้นต่ำ 400 บาท)
       otHoliday: 500,          // ค่าล่วงเวลา 2.5 เท่า วันนักขัตฤกษ์ (4 ชม. x 125 บาท)
       diligencePerDay: 40,     // เบี้ยขยัน วันละ 40 บาท
-      diligenceMinDays: 20,    // ไม่มีการลา และทำงาน >= 20 วัน/รอบ
+      diligenceMinDays: 20,    // ไม่มีการลา และทำงาน >= 20 วัน/รอบ (วัน R ไม่ทำให้เสียเบี้ยขยัน)
+      spare: {                 // ค่าแรงสแปร์ (บ.ต้นสังกัดจัดมา) ต่อกะ — ค่าเริ่มต้นเท่ากับคนประจำ แก้ได้ในหน้าตั้งค่า
+        baseWage: 400, otNormal: 250, holidayWage: 400, otHoliday: 500,
+        usePositionRate: true  // บวกค่าตำแหน่งตามจุดที่สแปร์เข้าแทน
+      },
       positionRates: {
         siteManager: 895,      // SM (Site M.)
         fireman: 795,          // Fireman 1-4
@@ -3751,7 +3853,8 @@ createApp({
         wageConfig.value = {
           ...defaultWageConfig,
           ...saved,
-          positionRates: { ...defaultWageConfig.positionRates, ...saved.positionRates }
+          positionRates: { ...defaultWageConfig.positionRates, ...saved.positionRates },
+          spare: { ...defaultWageConfig.spare, ...(saved.spare || {}) }
         };
       } else {
         wageConfig.value = JSON.parse(JSON.stringify(defaultWageConfig));
@@ -3793,7 +3896,8 @@ createApp({
             wageConfig.value = {
               ...defaultWageConfig,
               ...d,
-              positionRates: { ...defaultWageConfig.positionRates, ...(d.positionRates || {}) }
+              positionRates: { ...defaultWageConfig.positionRates, ...(d.positionRates || {}) },
+              spare: { ...defaultWageConfig.spare, ...(d.spare || {}) }
             };
             wageConfigStatus.value = 'ok';
           } else {
@@ -3851,7 +3955,7 @@ createApp({
       const days = currentCycleDays.value;
       const cycleId = currentCycle.value.id;
 
-      return scheduleData.value
+      return schedulePersons.value
         .filter(g => !g.isReliefPool)
         .map(guard => {
           let normalDays = 0;
@@ -3970,19 +4074,24 @@ createApp({
 
           const phDays = phDaysWorked + phDaysOff;
           // ตรวจวันลาจาก leaveRecords ในรอบนี้ด้วย เพื่อความแม่นยำ
-          const leaveRecCount = leaveRecords.value.filter(r => cycleIdForRecordDate(r.date) === cycleId && r.guardNo === guard.no).length;
+          const leaveRecCount = leaveRecords.value.filter(r => cycleIdForRecordDate(r.date) === cycleId && r.guardNo === guard.no
+            && (!guard.segStart || (r.date >= guard.segStart && r.date <= guard.segEnd))).length;
           const totalLeave = Math.max(leaveDays, leaveRecCount);
           const workDays = normalDays + phDaysWorked;
-          const eligibleDiligence = !guard.isSpare && totalLeave === 0 && workDays >= Number(cfg.diligenceMinDays || 20);
-          const diligencePay = eligibleDiligence ? workDays * Number(cfg.diligencePerDay || 0) : 0;
+          // วัน R (ลดจุด): ไม่ได้ค่าแรง แต่ไม่ทำให้เสียเบี้ยขยัน จึงนับเป็นวันที่ไม่ขาดสำหรับเกณฑ์และเบี้ยขยัน
+          const diligenceDays = workDays + reducedDays;
+          const eligibleDiligence = !guard.isSpare && totalLeave === 0 && diligenceDays >= Number(cfg.diligenceMinDays || 20);
+          const diligencePay = eligibleDiligence ? diligenceDays * Number(cfg.diligencePerDay || 0) : 0;
           const totalPay = totalBase + totalOt125 + totalHolidayBase + totalOt250 + totalPositionPay + diligencePay;
 
           return {
+            key: guard.key || String(guard.no),
             no: guard.no,
             code: guard.code,
             name: guard.name,
             position: guard.position,
             isSpare: guard.isSpare,
+            diligenceDays,
             normalDays,
             phDays,
             phDaysWorked,
@@ -4005,6 +4114,53 @@ createApp({
           };
         });
     });
+
+    // ค่าแรงสแปร์ที่มาปฏิบัติงานในรอบที่เลือก (คิดต่อกะ ตามตั้งค่า wageConfig.spare)
+    const spareWageSummaries = computed(() => {
+      if (!isAdmin.value) return [];
+      const cfg = wageConfig.value;
+      const sc = { ...defaultWageConfig.spare, ...(cfg.spare || {}) };
+      const cycleId = currentCycle.value.id;
+      const people = new Map();
+      spareArrivals.value
+        .filter(rec => rec.date && cycleIdForRecordDate(rec.date) === cycleId && (rec.shift === 'D' || rec.shift === 'N'))
+        .forEach(rec => {
+          const key = rec.personId || normalizeSpareCode(rec.code) || normalizeSpareName(rec.name);
+          let p = people.get(key);
+          if (!p) {
+            p = { key, code: rec.code || '', name: rec.name || '', shifts: 0, normalShifts: 0, phShifts: 0,
+              totalBase: 0, totalOt125: 0, totalHolidayBase: 0, totalOt250: 0, totalPositionPay: 0, totalPay: 0,
+              positionBreakdown: {}, dailyDetails: [] };
+            people.set(key, p);
+          }
+          const isPH = isPublicHoliday(rec.date);
+          const posKey = getPositionAllowanceKey(rec.positionName || '');
+          const posRate = sc.usePositionRate ? Number((cfg.positionRates && cfg.positionRates[posKey]) || 0) : 0;
+          const dayBase = isPH ? 0 : Number(sc.baseWage || 0);
+          const dayOt125 = isPH ? 0 : Number(sc.otNormal || 0);
+          const dayHolBase = isPH ? Number(sc.holidayWage || 0) : 0;
+          const dayOt250 = isPH ? Number(sc.otHoliday || 0) : 0;
+          p.shifts++;
+          if (isPH) p.phShifts++; else p.normalShifts++;
+          p.totalBase += dayBase; p.totalOt125 += dayOt125; p.totalHolidayBase += dayHolBase; p.totalOt250 += dayOt250;
+          p.totalPositionPay += posRate;
+          const total = dayBase + dayOt125 + dayHolBase + dayOt250 + posRate;
+          p.totalPay += total;
+          const label = getPositionAllowanceLabel(posKey);
+          const pb = p.positionBreakdown[posKey] || (p.positionBreakdown[posKey] = { label, shifts: 0, rate: posRate, amount: 0 });
+          pb.shifts++; pb.amount += posRate;
+          p.dailyDetails.push({ date: rec.date, shift: rec.shift, isPH, position: rec.positionName || '-', total });
+        });
+      return [...people.values()]
+        .map(p => ({ ...p, positionBreakdown: Object.values(p.positionBreakdown), dailyDetails: p.dailyDetails.sort((a, b) => a.date.localeCompare(b.date) || a.shift.localeCompare(b.shift)) }))
+        .sort((a, b) => String(a.name).localeCompare(String(b.name), 'th'));
+    });
+
+    const spareWageTotals = computed(() => spareWageSummaries.value.reduce((acc, p) => {
+      acc.shifts += p.shifts; acc.base += p.totalBase; acc.ot125 += p.totalOt125; acc.holBase += p.totalHolidayBase;
+      acc.ot250 += p.totalOt250; acc.positionPay += p.totalPositionPay; acc.total += p.totalPay;
+      return acc;
+    }, { shifts: 0, base: 0, ot125: 0, holBase: 0, ot250: 0, positionPay: 0, total: 0 }));
 
     const wageGrandTotals = computed(() => {
       return wageSummaries.value.reduce((acc, r) => {
@@ -4044,6 +4200,18 @@ createApp({
       });
       const g = wageGrandTotals.value;
       lines.push(['', '', 'รวมทั้งหมด (เฉพาะคนประจำ)', '', '', '', '', '', g.workDays, '', '', g.base, g.ot125, g.holBase, g.ot250, g.positionPay, '', g.diligence, g.total, '']);
+      const sp = spareWageSummaries.value;
+      if (sp.length) {
+        lines.push([]);
+        lines.push(['ค่าแรงสแปร์ (บ.ต้นสังกัดจัดมา)']);
+        lines.push(['No.', 'รหัส', 'ชื่อ-สกุล', 'จำนวนกะ', 'กะปกติ', 'กะ PH', 'ค่าแรงปกติ', 'OT 1.25x', 'ค่าแรง PH', 'OT 2.5x', 'ค่าตำแหน่งรวม', 'รายละเอียดค่าตำแหน่ง', 'รวมค่าแรงสุทธิ(บาท)']);
+        sp.forEach((p, i) => lines.push([i + 1, p.code || '-', p.name, p.shifts, p.normalShifts, p.phShifts, p.totalBase, p.totalOt125, p.totalHolidayBase, p.totalOt250, p.totalPositionPay,
+          p.positionBreakdown.map(x => `${x.label} ${x.shifts}กะx${x.rate}=${x.amount}`).join(' | '), p.totalPay]));
+        const st = spareWageTotals.value;
+        lines.push(['', '', 'รวมสแปร์', st.shifts, '', '', st.base, st.ot125, st.holBase, st.ot250, st.positionPay, '', st.total]);
+        lines.push([]);
+        lines.push(['', '', 'รวมทั้งหมด (ประจำ + สแปร์)', '', '', '', '', '', '', '', '', '', g.total + st.total]);
+      }
 
       const blob = new Blob(['\ufeff' + lines.map(l => l.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
       const url = URL.createObjectURL(blob);
@@ -4087,8 +4255,9 @@ createApp({
     function getDailyActual(dayIdx, shiftType) {
       if (!scheduleData.value.length) return 0;
       const regular = scheduleData.value.reduce((acc, guard) => {
-        if (guard.isSpare) return acc; // ตำแหน่งว่าง / แถว 40 ไม่ใช่คนจริง
-        const s = getEffectiveShift(guard, dayIdx, currentCycleDays.value[dayIdx]?.dateString);
+        const ds = currentCycleDays.value[dayIdx]?.dateString;
+        if (guard.isSpare || rowOnDate(guard, ds).isSpare) return acc; // ตำแหน่งว่าง / แถว 40 ไม่ใช่คนจริง
+        const s = getEffectiveShift(guard, dayIdx, ds);
         return acc + ((s === shiftType || (shiftType === 'D' && s === 'PH')) ? 1 : 0);
       }, 0);
       const day = currentCycleDays.value[dayIdx];
@@ -4147,7 +4316,7 @@ createApp({
     function saveScheduleEdits() {
       if (!isAdmin.value || !scheduleEditMode.value) return;
       if (!gddlBoundaryLoaded.value || !scheduleRowsReady.value) { alert('⏳ กำลังโหลดข้อมูลตารางเวรสำหรับตรวจ GDDL กรุณารอสักครู่'); return; }
-      const violations = scheduleData.value.filter(g => !g.isSpare && !g.isReliefPool).map(g => ({ guard: g, stats: weeklyHoursStats(g) }))
+      const violations = schedulePersons.value.filter(g => !g.isSpare && !g.isReliefPool).map(g => ({ guard: g, stats: weeklyHoursStats(g) }))
         .filter(x => x.stats.maxWeek > GDDL_MAX_WEEK_HOURS || x.stats.maxWeekDays > GDDL_MAX_WEEK_DAYS || Object.keys(x.stats.consecutiveViolations || {}).length > 0);
       if (violations.length) {
         alert('⚠️ บันทึกไม่ได้ เพราะมีตารางเกิน GDDL 5/2 หรือทำงานต่อเนื่องครบ 7 วัน:\n' + violations.slice(0, 8).map(x => `${x.guard.name}: ${x.stats.maxWeekDays} วัน / ${x.stats.maxWeek} ชม. / ติดกันสูงสุด ${x.stats.maxConsecutiveDays || 0} วัน`).join('\n'));
@@ -4169,7 +4338,7 @@ createApp({
       if (!scheduleEditMode.value) return true;
       if (!scheduleEditHasChanges()) { resetScheduleEditState(); return true; }
       if (!gddlBoundaryLoaded.value || !scheduleRowsReady.value) { alert('⏳ กำลังโหลดข้อมูลตารางเวรสำหรับตรวจ GDDL กรุณารอสักครู่'); return false; }
-      const violations = scheduleData.value.filter(g => !g.isSpare && !g.isReliefPool).map(g => ({ guard: g, stats: weeklyHoursStats(g) }))
+      const violations = schedulePersons.value.filter(g => !g.isSpare && !g.isReliefPool).map(g => ({ guard: g, stats: weeklyHoursStats(g) }))
         .filter(x => x.stats.maxWeek > GDDL_MAX_WEEK_HOURS || x.stats.maxWeekDays > GDDL_MAX_WEEK_DAYS || Object.keys(x.stats.consecutiveViolations || {}).length > 0);
       if (violations.length) {
         alert('⚠️ ยังออกจากโหมดแก้ไขไม่ได้ เพราะมีตารางเกิน GDDL 5/2 หรือทำงานต่อเนื่องครบ 7 วัน:\n' + violations.slice(0, 8).map(x => `${x.guard.name}: ${x.stats.maxWeekDays} วัน / ${x.stats.maxWeek} ชม. / ติดกันสูงสุด ${x.stats.maxConsecutiveDays || 0} วัน`).join('\n'));
@@ -4195,9 +4364,12 @@ createApp({
       const choices = ['D', 'N', 'H', 'PH', 'L'];
       const currentIdx = choices.indexOf(current);
       const nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % choices.length;
-      const beforeStats = weeklyHoursStats(guard);
+      const statGuard = day
+        ? (personRowsOf(guard).find(p => day.dateString >= (p.segStart || '0000-01-01') && day.dateString <= (p.segEnd || '9999-12-31')) || guard)
+        : guard;
+      const beforeStats = weeklyHoursStats(statGuard);
       guard.shifts[sIdx] = choices[nextIdx];
-      const afterStats = weeklyHoursStats(guard);
+      const afterStats = weeklyHoursStats(statGuard);
       if (day) {
         const monday = parseDate(day.dateString);
         monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
@@ -4210,8 +4382,8 @@ createApp({
         if ((exceeds && increased) || createdConsecutiveViolation) {
           guard.shifts[sIdx] = current;
           alert(createdConsecutiveViolation
-            ? `⚠️ เปลี่ยนกะไม่ได้ เพราะจะทำให้ ${guard.name} ทำงานต่อเนื่องครบ 7 วัน ซึ่งเกินเกณฑ์`
-            : `⚠️ เปลี่ยนกะไม่ได้ เพราะจะทำให้ ${guard.name} ทำงาน ${afterWeek.workDays} วัน / ${afterWeek.hours} ชม. ในสัปดาห์นี้ เกินเกณฑ์ GDDL 5/2`);
+            ? `⚠️ เปลี่ยนกะไม่ได้ เพราะจะทำให้ ${statGuard.name} ทำงานต่อเนื่องครบ 7 วัน ซึ่งเกินเกณฑ์`
+            : `⚠️ เปลี่ยนกะไม่ได้ เพราะจะทำให้ ${statGuard.name} ทำงาน ${afterWeek.workDays} วัน / ${afterWeek.hours} ชม. ในสัปดาห์นี้ เกินเกณฑ์ GDDL 5/2`);
           return;
         }
       }
@@ -4257,6 +4429,8 @@ createApp({
         weekStarts.set(fmtDate(monday), monday);
       });
       const workedDates = new Set();
+      const ctxCache = {};
+      const ctxFor = id => (id in ctxCache ? ctxCache[id] : (ctxCache[id] = getCycleContext(id)));
       // สัปดาห์ก่อนสัปดาห์แรกของรอบ: ใช้นับ 'วันต่อเนื่อง' เท่านั้น ไม่นำไปคิดชั่วโมง/วันต่อสัปดาห์ของรอบนี้
       const firstMondayStr = [...weekStarts.keys()].sort()[0];
       if (firstMondayStr) {
@@ -4265,12 +4439,12 @@ createApp({
         for (let i = 0; i < 7; i++) {
           const date = new Date(prevMonday);
           date.setDate(date.getDate() + i);
-          const ctx = getCycleContext(cycleIdForDate(date));
-          const row = ctx && (ctx.rows.find(r => !r.isSpare && guard.code && String(r.code || '').trim() === String(guard.code).trim())
-            || ctx.rows.find(r => !r.isSpare && String(r.name || '').trim() === String(guard.name || '').trim()));
+          const ds = fmtDate(date);
+          const ctx = ctxFor(cycleIdForDate(date));
+          const row = ctx && findPersonRow(ctx.rows, guard, ds);
           if (!row) continue;
           const idx = utcDayNum(date.getFullYear(), date.getMonth(), date.getDate()) - ctx.startDayNum;
-          if (shiftHours(row.position || guard.position, getEffectiveShift(row, idx, fmtDate(date))) > 0) workedDates.add(fmtDate(date));
+          if (shiftHours(rowOnDate(row, ds).position || guard.position, getEffectiveShift(row, idx, ds)) > 0) workedDates.add(ds);
         }
       }
       const weeks = [...weekStarts.entries()].map(([weekStart, monday]) => {
@@ -4279,13 +4453,12 @@ createApp({
           const date = new Date(monday);
           date.setDate(date.getDate() + i);
           const dateString = fmtDate(date);
-          const ctx = getCycleContext(cycleIdForDate(date));
-          const row = ctx && ctx.rows.find(r => !r.isSpare && guard.code && String(r.code || '').trim() === String(guard.code).trim())
-            || ctx && ctx.rows.find(r => !r.isSpare && String(r.name || '').trim() === String(guard.name || '').trim());
+          const ctx = ctxFor(cycleIdForDate(date));
+          const row = ctx && findPersonRow(ctx.rows, guard, dateString);
           if (!row) continue;
           const idx = utcDayNum(date.getFullYear(), date.getMonth(), date.getDate()) - ctx.startDayNum;
           const shift = getEffectiveShift(row, idx, dateString);
-          const shiftHour = shiftHours(row.position || guard.position, shift);
+          const shiftHour = shiftHours(rowOnDate(row, dateString).position || guard.position, shift);
           hours += shiftHour;
           if (shiftHour > 0) { workDays++; workedDates.add(dateString); }
         }
@@ -4314,12 +4487,27 @@ createApp({
       };
     }
 
+    // บุคคลทั้งหมดในตารางรอบนี้ (ตำแหน่งที่มีหลายคนในรอบจะแยกเป็นรายบุคคล)
+    const schedulePersons = computed(() => scheduleData.value.flatMap(personRowsOf));
+
     const scheduleGddlStats = computed(() => new Map(
-      scheduleData.value.filter(g => !g.isSpare && !g.isReliefPool).map(g => [Number(g.no), weeklyHoursStats(g)])
+      schedulePersons.value.filter(g => !g.isSpare && !g.isReliefPool).map(g => [g.key || String(g.no), weeklyHoursStats(g)])
     ));
 
+    // สถิติ GDDL ของแถวตำแหน่ง: ถ้ามีหลายคนในรอบ ให้รวมเป็นค่าที่แย่ที่สุด
     function getScheduleGddlStats(guard) {
-      return scheduleGddlStats.value.get(Number(guard && guard.no)) || { maxWeek: 0, maxWeekDays: 0, weeks: [] };
+      const empty = { maxWeek: 0, maxWeekDays: 0, maxConsecutiveDays: 0, consecutiveViolations: {}, weeks: [] };
+      const list = personRowsOf(guard).filter(p => !p.isSpare)
+        .map(p => scheduleGddlStats.value.get(p.key || String(p.no))).filter(Boolean);
+      if (!list.length) return empty;
+      if (list.length === 1) return list[0];
+      return {
+        maxWeek: Math.max(...list.map(x => x.maxWeek)),
+        maxWeekDays: Math.max(...list.map(x => x.maxWeekDays)),
+        maxConsecutiveDays: Math.max(...list.map(x => x.maxConsecutiveDays || 0)),
+        consecutiveViolations: Object.assign({}, ...list.map(x => x.consecutiveViolations || {})),
+        weeks: list.flatMap(x => x.weeks)
+      };
     }
 
     function checkGDDL(guard) {
@@ -4359,7 +4547,8 @@ createApp({
     // Guard Individual Tab state
     const selectedGuardNo = ref(1);
     const selectedGuard = computed(() => {
-      return scheduleData.value.find(g => g.no === selectedGuardNo.value) || scheduleData.value[0];
+      const list = schedulePersons.value;
+      return list.find(g => String(g.key || g.no) === String(selectedGuardNo.value)) || list[0];
     });
 
     const guardWorkHoursText = computed(() => {
@@ -4372,7 +4561,8 @@ createApp({
       if (!selectedGuard.value) return 0;
       const g = selectedGuard.value;
       // นับจาก leaveRecords เฉพาะในรอบที่เปิดอยู่
-      const fromLeave = currentCycleLeaves.value.filter(r => r.guardNo === g.no).length;
+      const fromLeave = currentCycleLeaves.value.filter(r => r.guardNo === g.no
+        && (!g.segStart || (r.date >= g.segStart && r.date <= g.segEnd))).length;
       // นับจากเซลล์ที่เป็น L ในตาราง (กรณีแก้ไขตรงๆ)
       const fromShift = (g.shifts || []).filter((_, idx) => getEffectiveShift(g, idx, currentCycleDays.value[idx]?.dateString) === 'L').length;
       return Math.max(fromLeave, fromShift);
@@ -4800,10 +4990,15 @@ createApp({
     });
 
     watch(isAdmin, allowed => {
-      if (!allowed && ['schedule_print', 'permanent_roster', 'billing', 'wage_summary', 'admin_settings'].includes(currentTab.value)) {
+      if (!allowed && ['schedule_print', 'permanent_roster', 'spare_registry', 'billing', 'wage_summary', 'admin_settings'].includes(currentTab.value)) {
         currentTab.value = 'schedule';
       }
       if (CLOUD_ENABLED) refreshWageSubscription();
+    });
+
+    // หมดเซสชัน/ออกจากระบบขณะอยู่หน้าของ Supervisor ให้กลับหน้าตารางเวร (กันหน้าว่างค้าง)
+    watch(isSupervisor, allowed => {
+      if (!allowed && ['position_swap', 'sign_sheet'].includes(currentTab.value)) currentTab.value = 'schedule';
     });
 
     watch(selectedCycleIndex, () => {
@@ -4830,6 +5025,10 @@ createApp({
     });
 
     // ฟอร์มบันทึกสแปร์: เลือกวันที่ในรอบอื่น -> โหลดตารางรอบนั้นมาเพื่อแสดงจุดที่ต้องการสแปร์
+    watch(() => leaveForm.value.date, () => {
+      if (showLeaveModal.value && !editingLeaveId.value) onLeaveGuardChange();
+    });
+
     watch([() => spareForm.value.date, showSpareModal], () => {
       if (showSpareModal.value && spareForm.value.date) loadCyclesForDays([{ date: parseDate(spareForm.value.date) }]);
     });
@@ -5061,6 +5260,10 @@ createApp({
       getPositionAllowanceLabel,
       wageSummaries,
       wageGrandTotals,
+      spareWageSummaries,
+      spareWageTotals,
+      schedulePersons,
+      leavePeopleOnDate,
       fmtMoney,
       exportWageCsv,
       printWageSummary,

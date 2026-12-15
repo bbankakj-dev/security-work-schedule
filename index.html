@@ -402,13 +402,22 @@
                   <!-- Sticky Column 3: Code -->
                   <td class="py-1 px-2 font-mono text-slate-500 text-[11px] whitespace-nowrap transition"
                       :class="selectedGuardId === guard.id ? '!bg-amber-100 !text-slate-800 font-bold' : 'bg-white group-hover:bg-amber-50'">
-                    {{ guard.code || '-' }}
+                    <template v-if="guard.segments && guard.segments.length > 1">
+                      <div v-for="(seg, si) in guard.segments" :key="'c'+si" class="leading-tight">{{ seg.isVacant ? '-' : (seg.code || '-') }}</div>
+                    </template>
+                    <template v-else>{{ guard.code || '-' }}</template>
                   </td>
                   
                   <!-- Sticky Column 4: Name -->
                   <td class="py-1 px-2 font-semibold text-slate-900 sticky-col-4 transition"
                       :class="selectedGuardId === guard.id ? '!bg-amber-200 !text-amber-950 font-black' : 'bg-white group-hover:bg-amber-50'">
-                    {{ guard.name }}
+                    <template v-if="guard.segments && guard.segments.length > 1">
+                      <div v-for="(seg, si) in guard.segments" :key="'n'+si" class="leading-tight text-[11px]">
+                        {{ seg.name }}
+                        <span class="text-[9px] text-slate-500 font-normal">({{ seg.startDate.slice(8) }}/{{ seg.startDate.slice(5, 7) }} - {{ seg.endDate.slice(8) }}/{{ seg.endDate.slice(5, 7) }})</span>
+                      </div>
+                    </template>
+                    <template v-else>{{ guard.name }}</template>
                     <span v-if="selectedGuardId === guard.id" class="ml-1 text-[10px] text-amber-800">👉</span>
                     <span v-if="guard.replacementName" class="block text-[9px] text-amber-700 font-normal" :title="guard.replacementName">
                       ↳ แทน: {{ guard.replacementName }}
@@ -847,7 +856,7 @@
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="r in schedPrint.rows" :key="r.no" :class="r.isSpare ? 'bg-slate-50' : ''">
+                  <tr v-for="r in schedPrint.rows" :key="r.key" :class="r.isSpare ? 'bg-slate-50' : ''">
                     <td class="p-0.5 border border-slate-300">{{ r.no }}</td>
                     <td class="p-0.5 border border-slate-300 text-left whitespace-nowrap">{{ r.position }}</td>
                     <td class="p-0.5 border border-slate-300 font-mono whitespace-nowrap">{{ r.code || '-' }}</td>
@@ -1427,7 +1436,7 @@
           <div class="flex flex-wrap items-center gap-2 text-xs w-full sm:w-auto min-w-0">
             <span class="font-semibold text-slate-700">เลือกรหัส/ชื่อ:</span>
             <select v-model="selectedGuardNo" class="w-full sm:w-auto min-w-0 max-w-full truncate bg-slate-50 border border-slate-300 rounded-lg p-1.5 font-semibold text-slate-800 focus:ring-2 focus:ring-amber-500">
-              <option v-for="g in scheduleData" :key="g.no" :value="g.no">
+              <option v-for="g in schedulePersons" :key="g.key || g.no" :value="g.key || g.no">
                 No.{{ g.no }} - {{ g.name }} ({{ g.position }})
               </option>
             </select>
@@ -1556,7 +1565,7 @@
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-200">
-                <tr v-for="g in billingGuardSummaries" :key="g.no">
+                <tr v-for="g in billingGuardSummaries" :key="g.key">
                   <td class="p-1 border-r border-slate-200 text-center">{{ g.no }}</td>
                   <td class="p-1 border-r border-slate-200">{{ g.position }}</td>
                   <td class="p-1 border-r border-slate-200 font-mono">{{ g.code || '-' }}</td>
@@ -1821,7 +1830,7 @@
             </h2>
             <p class="text-xs text-slate-500">
               รอบ: <b>{{ currentCycle.name }}</b> (23 {{ currentCycle.startMonth }} - 22 {{ currentCycle.endMonth }}) ·
-              คิดตามตำแหน่งที่ปฏิบัติงานจริงแต่ละวัน (รวมสลับจุด) + เบี้ยขยันเมื่อไม่ลาและทำงาน ≥ {{ wageConfig.diligenceMinDays }} วัน
+              คิดตามตำแหน่งที่ปฏิบัติงานจริงแต่ละวัน (รวมสลับจุด) + เบี้ยขยันเมื่อไม่ลาและทำงาน ≥ {{ wageConfig.diligenceMinDays }} วัน (วัน R ไม่ทำให้เสียเบี้ยขยัน แต่ไม่ได้ค่าแรง)
             </p>
           </div>
           <div class="flex flex-wrap items-center gap-2 text-xs">
@@ -1875,6 +1884,32 @@
             <div class="bg-emerald-50 p-2 rounded-lg border border-emerald-200">
               <label class="text-[10px] text-emerald-800 block">เกณฑ์วันทำงาน (เบี้ยขยัน)</label>
               <input type="number" v-model.number="wageConfig.diligenceMinDays" class="w-full bg-white border rounded p-1 font-bold font-mono mt-0.5">
+            </div>
+          </div>
+
+          <div>
+            <h4 class="text-xs font-bold text-slate-700 mb-2">ค่าแรงสแปร์ที่มาปฏิบัติงาน (บาท/กะ)</h4>
+            <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+              <div class="bg-sky-50 p-2 rounded-lg border border-sky-200">
+                <label class="text-[10px] text-sky-800 block">ค่าแรง/กะ</label>
+                <input type="number" v-model.number="wageConfig.spare.baseWage" class="w-full bg-white border rounded p-1 font-bold font-mono mt-0.5">
+              </div>
+              <div class="bg-sky-50 p-2 rounded-lg border border-sky-200">
+                <label class="text-[10px] text-sky-800 block">OT 1.25x/กะ</label>
+                <input type="number" v-model.number="wageConfig.spare.otNormal" class="w-full bg-white border rounded p-1 font-bold font-mono mt-0.5">
+              </div>
+              <div class="bg-sky-50 p-2 rounded-lg border border-sky-200">
+                <label class="text-[10px] text-sky-800 block">ค่าแรง วัน PH/กะ</label>
+                <input type="number" v-model.number="wageConfig.spare.holidayWage" class="w-full bg-white border rounded p-1 font-bold font-mono mt-0.5">
+              </div>
+              <div class="bg-sky-50 p-2 rounded-lg border border-sky-200">
+                <label class="text-[10px] text-sky-800 block">OT 2.5x วัน PH/กะ</label>
+                <input type="number" v-model.number="wageConfig.spare.otHoliday" class="w-full bg-white border rounded p-1 font-bold font-mono mt-0.5">
+              </div>
+              <label class="bg-sky-50 p-2 rounded-lg border border-sky-200 flex items-center gap-2 text-[11px] text-sky-900 font-semibold">
+                <input type="checkbox" v-model="wageConfig.spare.usePositionRate" class="w-4 h-4">
+                บวกค่าตำแหน่งตามจุดที่เข้าแทน
+              </label>
             </div>
           </div>
 
@@ -1953,7 +1988,7 @@
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-200">
-                <tr v-for="r in wageSummaries" :key="r.no" :class="r.isSpare ? 'bg-slate-100/70 text-slate-400' : 'hover:bg-amber-50/50'">
+                <tr v-for="r in wageSummaries" :key="r.key" :class="r.isSpare ? 'bg-slate-100/70 text-slate-400' : 'hover:bg-amber-50/50'">
                   <td class="p-1.5 border border-slate-200 text-center">{{ r.no }}</td>
                   <td class="p-1.5 border border-slate-200 text-left font-mono">{{ r.code || '-' }}</td>
                   <td class="p-1.5 border border-slate-200 text-left font-semibold text-slate-900">
@@ -2003,6 +2038,62 @@
                 </tr>
               </tfoot>
             </table>
+          </div>
+
+          <!-- ค่าแรงสแปร์ที่มาปฏิบัติงาน (บ.ต้นสังกัดจัดมา) -->
+          <div class="space-y-2 pt-2">
+            <h3 class="text-sm font-bold text-slate-800 border-b border-slate-300 pb-1">ค่าแรงสแปร์ที่มาปฏิบัติงาน (บ.ต้นสังกัดจัดมา) — {{ currentCycle.name }}</h3>
+            <div v-if="!spareWageSummaries.length" class="text-xs text-slate-500 py-2">ไม่มีสแปร์ที่มาปฏิบัติงานในรอบนี้</div>
+            <div v-else class="overflow-x-auto">
+              <table class="w-full text-[11px] text-right border border-slate-300 border-collapse">
+                <thead class="bg-sky-900 text-white font-semibold">
+                  <tr>
+                    <th class="p-1.5 border border-sky-800 text-center">No.</th>
+                    <th class="p-1.5 border border-sky-800 text-left">รหัส</th>
+                    <th class="p-1.5 border border-sky-800 text-left">ชื่อ - สกุล</th>
+                    <th class="p-1.5 border border-sky-800 text-center">กะทั้งหมด</th>
+                    <th class="p-1.5 border border-sky-800 text-center">ปกติ / PH</th>
+                    <th class="p-1.5 border border-sky-800">ค่าแรง</th>
+                    <th class="p-1.5 border border-sky-800">OT 1.25x</th>
+                    <th class="p-1.5 border border-sky-800">PH</th>
+                    <th class="p-1.5 border border-sky-800">OT 2.5x</th>
+                    <th class="p-1.5 border border-sky-800">ค่าตำแหน่งรวม</th>
+                    <th class="p-1.5 border border-sky-800 bg-amber-600 text-slate-950 font-bold">รวมสุทธิ (฿)</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-200">
+                  <tr v-for="(p, pi) in spareWageSummaries" :key="p.key" class="hover:bg-sky-50/60">
+                    <td class="p-1.5 border border-slate-200 text-center">{{ pi + 1 }}</td>
+                    <td class="p-1.5 border border-slate-200 text-left font-mono">{{ p.code || '-' }}</td>
+                    <td class="p-1.5 border border-slate-200 text-left font-semibold text-slate-900"
+                        :title="p.dailyDetails.map(d => d.date + ' กะ' + (d.shift === 'N' ? 'ดึก' : 'เช้า') + (d.isPH ? ' (PH)' : '') + ' · ' + d.position + ' = ' + d.total).join('\n')">{{ p.name }}</td>
+                    <td class="p-1.5 border border-slate-200 text-center">{{ p.shifts }}</td>
+                    <td class="p-1.5 border border-slate-200 text-center">{{ p.normalShifts }} / {{ p.phShifts }}</td>
+                    <td class="p-1.5 border border-slate-200 font-mono">{{ fmtMoney(p.totalBase) }}</td>
+                    <td class="p-1.5 border border-slate-200 font-mono">{{ fmtMoney(p.totalOt125) }}</td>
+                    <td class="p-1.5 border border-slate-200 font-mono">{{ fmtMoney(p.totalHolidayBase) }}</td>
+                    <td class="p-1.5 border border-slate-200 font-mono">{{ fmtMoney(p.totalOt250) }}</td>
+                    <td class="p-1.5 border border-slate-200 font-mono text-amber-900"
+                        :title="p.positionBreakdown.map(x => x.label + ': ' + x.shifts + ' กะ x ' + x.rate + ' = ' + x.amount).join('\n')">{{ fmtMoney(p.totalPositionPay) }}</td>
+                    <td class="p-1.5 border border-slate-200 font-mono font-bold bg-amber-50 text-slate-950">{{ fmtMoney(p.totalPay) }}</td>
+                  </tr>
+                </tbody>
+                <tfoot class="bg-slate-100 font-bold">
+                  <tr>
+                    <td colspan="3" class="p-1.5 border border-slate-300 text-left">รวมสแปร์</td>
+                    <td class="p-1.5 border border-slate-300 text-center">{{ spareWageTotals.shifts }}</td>
+                    <td class="p-1.5 border border-slate-300"></td>
+                    <td class="p-1.5 border border-slate-300 font-mono">{{ fmtMoney(spareWageTotals.base) }}</td>
+                    <td class="p-1.5 border border-slate-300 font-mono">{{ fmtMoney(spareWageTotals.ot125) }}</td>
+                    <td class="p-1.5 border border-slate-300 font-mono">{{ fmtMoney(spareWageTotals.holBase) }}</td>
+                    <td class="p-1.5 border border-slate-300 font-mono">{{ fmtMoney(spareWageTotals.ot250) }}</td>
+                    <td class="p-1.5 border border-slate-300 font-mono text-amber-900">{{ fmtMoney(spareWageTotals.positionPay) }}</td>
+                    <td class="p-1.5 border border-slate-300 font-mono bg-amber-200 text-slate-950">{{ fmtMoney(spareWageTotals.total) }}</td>
+                  </tr>
+                </tfoot>
+              </table>
+              <div class="text-right text-xs font-bold text-slate-800 mt-2">รวมค่าแรงทั้งหมด (ประจำ + สแปร์): {{ fmtMoney(wageGrandTotals.total + spareWageTotals.total) }} บาท</div>
+            </div>
           </div>
         </div>
       </section>
@@ -2186,7 +2277,7 @@
               <div>
                 <label class="text-[10px] text-slate-500 block">เลือกลำดับ / ตำแหน่ง:</label>
                 <select v-model="leaveForm.guardNo" @change="onLeaveGuardChange" :disabled="!!editingLeaveId" class="w-full bg-white border rounded p-1 font-semibold">
-                  <option v-for="g in activeStaff" :key="g.no" :value="g.no">
+                  <option v-for="g in leavePeopleOnDate" :key="g.no" :value="g.no">
                     No.{{ g.no }} {{ g.name }} ({{ g.position }})
                   </option>
                 </select>
