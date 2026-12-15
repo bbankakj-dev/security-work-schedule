@@ -1900,19 +1900,19 @@
           <!-- Summary KPI Cards -->
           <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-center text-xs">
             <div class="bg-slate-50 border rounded-lg p-2">
-              <div class="text-[10px] text-slate-500">ค่าแรงพื้นฐาน (400)</div>
+              <div class="text-[10px] text-slate-500">ค่าแรงพื้นฐาน ({{ wageConfig.baseWage }})</div>
               <div class="text-sm font-bold font-mono">{{ fmtMoney(wageGrandTotals.base) }}</div>
             </div>
             <div class="bg-slate-50 border rounded-lg p-2">
-              <div class="text-[10px] text-slate-500">OT 1.25x (250)</div>
+              <div class="text-[10px] text-slate-500">OT 1.25x ({{ wageConfig.otNormal }})</div>
               <div class="text-sm font-bold font-mono">{{ fmtMoney(wageGrandTotals.ot125) }}</div>
             </div>
             <div class="bg-purple-50 border border-purple-200 rounded-lg p-2">
-              <div class="text-[10px] text-purple-700">นักขัตฤกษ์ (400)</div>
+              <div class="text-[10px] text-purple-700">นักขัตฤกษ์ ({{ wageConfig.holidayWage }})</div>
               <div class="text-sm font-bold font-mono text-purple-900">{{ fmtMoney(wageGrandTotals.holBase) }}</div>
             </div>
             <div class="bg-purple-50 border border-purple-200 rounded-lg p-2">
-              <div class="text-[10px] text-purple-700">OT 2.5x PH (500)</div>
+              <div class="text-[10px] text-purple-700">OT 2.5x PH ({{ wageConfig.otHoliday }})</div>
               <div class="text-sm font-bold font-mono text-purple-900">{{ fmtMoney(wageGrandTotals.ot250) }}</div>
             </div>
             <div class="bg-amber-50 border border-amber-200 rounded-lg p-2">
@@ -1942,10 +1942,10 @@
                   <th class="p-1.5 border border-slate-700 text-center" title="วันนักขัตฤกษ์ในรอบ (มาทำงาน / หยุด)">PH (มา/หยุด)</th>
                   <th class="p-1.5 border border-slate-700 text-center">ลา</th>
                   <th class="p-1.5 border border-slate-700 text-center">สลับจุด</th>
-                  <th class="p-1.5 border border-slate-700">ค่าแรง (400)</th>
-                  <th class="p-1.5 border border-slate-700">OT 1.25x (250)</th>
-                  <th class="p-1.5 border border-slate-700">PH (400)</th>
-                  <th class="p-1.5 border border-slate-700">OT 2.5x (500)</th>
+                  <th class="p-1.5 border border-slate-700">ค่าแรง ({{ wageConfig.baseWage }})</th>
+                  <th class="p-1.5 border border-slate-700">OT 1.25x ({{ wageConfig.otNormal }})</th>
+                  <th class="p-1.5 border border-slate-700">PH ({{ wageConfig.holidayWage }})</th>
+                  <th class="p-1.5 border border-slate-700">OT 2.5x ({{ wageConfig.otHoliday }})</th>
                   <th class="p-1.5 border border-slate-700">ค่าตำแหน่งรวม</th>
                   <th class="p-1.5 border border-slate-700">เบี้ยขยัน</th>
                   <th class="p-1.5 border border-slate-700 bg-amber-600 text-slate-950 font-bold">รวมสุทธิ (฿)</th>

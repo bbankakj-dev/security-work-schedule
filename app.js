@@ -601,9 +601,14 @@ createApp({
       if (!ctx) return null;
       const dayIdx = utcDayNum(date.getFullYear(), date.getMonth(), date.getDate()) - ctx.startDayNum;
       const signature = ctx.rows.map(row => `${row.no}:${row.shifts?.[dayIdx] ?? ''}`).join('|');
-      const cacheKey = `${dateString}|${shiftType}|${codes.join(',')}|${signature}`;
+      const swapSig = positionSwaps.value.filter(s => s.date === dateString && s.shift === shiftType)
+        .map(s => `${s.id}:${s.fromGuardNo}>${s.toPositionNo}`).join(',');
+      const spareSig = (arrivalsIndex.value[`${dateString}|${shiftType}`] || []).map(a => `${a.id}:${a.positionNo}`).join(',');
+      const leaveSig = ctx.rows.map(row => leaveShiftIndex.value[`${row.no}|${dateString}`] || '').join('');
+      const cacheKey = `${dateString}|${shiftType}|${codes.join(',')}|${signature}|${swapSig}|${spareSig}|${leaveSig}`;
       let assignments = dailyReductionRowCache.get(cacheKey);
       if (!assignments) {
+        if (dailyReductionRowCache.size > 400) dailyReductionRowCache.clear();
         const board = buildDayShiftBoard(date, dateString, shiftType, ctx.rows, dayIdx, null, [], true);
         assignments = Object.fromEntries(codes.map(code => [code, board.slots.find(slot => slot.dailywork === code)?.no ?? null]));
         dailyReductionRowCache.set(cacheKey, assignments);
@@ -3122,7 +3127,10 @@ createApp({
           summary.reductions[shift] = codes.map(code => {
             const slot = baseBoard.slots.find(item => item.dailywork === code);
             const label = slot?.kind === 'regular' ? slot.name
-              : (slot?.kind === 'vacant' ? 'ตำแหน่งว่าง' : (slot?.leaveName ? `ลา: ${slot.leaveName}` : 'ไม่มีผู้ปฏิบัติงาน'));
+              : (slot?.kind === 'vacant' ? 'ตำแหน่งว่าง'
+                : (slot?.leaveName ? `ลา: ${slot.leaveName}`
+                  : ((slot?.kind === 'spare_in' || slot?.kind === 'swapped_in') ? slot.name
+                    : (slot?.kind === 'moved_out' ? (slot.swapNote || 'ย้ายออก') : 'ไม่มีผู้ปฏิบัติงาน'))));
             return { code, position: slot?.position || '', label };
           });
         });
@@ -3182,7 +3190,9 @@ createApp({
     }
 
     function csvCell(v) {
-      const t = v === null || v === undefined ? '' : String(v);
+      let t = v === null || v === undefined ? '' : String(v);
+      // กัน Excel ตีความข้อความที่ขึ้นต้นด้วย = + - @ เป็นสูตร (ไม่แตะตัวเลขและเครื่องหมาย '-' เดี่ยวๆ)
+      if (typeof v === 'string' && /^[=+\-@]/.test(t) && t !== '-' && !/^-?\d+(\.\d+)?$/.test(t)) t = "'" + t;
       return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
     }
 
@@ -3415,8 +3425,9 @@ createApp({
       signReviewConfirmed.value = '';
     }
 
-    function confirmSignAssignments() {
-      if (!isSupervisor.value || !signHasReviewItems.value) return;
+    let signConfirming = false;
+    async function confirmSignAssignments() {
+      if (!isSupervisor.value || !signHasReviewItems.value || signConfirming) return;
       const assignedItems = signReviewItems.value.filter(item => item.assigned);
       const conflicts = assignedItems.filter(item =>
         positionSwaps.value.some(s => s.date === item.dateString && s.shift === item.shift
@@ -3426,6 +3437,7 @@ createApp({
         alert(`⚠️ ยืนยันไม่ได้ เนื่องจากมีการใช้ต้นทางหรือจุดปลายทางแล้ว:\n${conflicts.map(item => `${item.dateString} กะ${item.shift} · ${item.worker.name}`).join('\n')}\nกรุณาโหลดข้อมูลใหม่แล้วตรวจสอบอีกครั้ง`);
         return;
       }
+      const newRecords = [];
       assignedItems.forEach(item => {
         const target = item.options.find(option => Number(option.no) === Number(item.selectedNo));
         if (!target) return;
@@ -3438,15 +3450,50 @@ createApp({
           note: 'ยืนยันการจัดตำแหน่งจากใบลงชื่อ', source: 'sign_confirmation',
           loggedBy: currentUser.value ? currentUser.value.name : 'Supervisor', timestamp: new Date().toISOString()
         };
-        positionSwaps.value.unshift(rec);
-        persistSwapAdd(rec);
+        newRecords.push(rec);
       });
-      if (assignedItems.length) sortPositionSwaps();
+      // บันทึกขึ้นระบบกลางให้สำเร็จก่อน จึงค่อยถือว่ายืนยันและอนุญาตให้พิมพ์
+      if (CLOUD_ENABLED && newRecords.length) {
+        signConfirming = true;
+        try {
+          await Promise.all(newRecords.map(rec => fbDb.collection('positionSwaps').doc(String(rec.id)).set(plain(rec))));
+        } catch (e) {
+          newRecords.forEach(rec => { fbDb.collection('positionSwaps').doc(String(rec.id)).delete().catch(() => {}); });
+          cloudWriteError(e);
+          alert('⚠️ ยังไม่ได้ยืนยันการจัดตำแหน่ง เพราะบันทึกขึ้นระบบกลางไม่สำเร็จ กรุณาลองใหม่ก่อนพิมพ์ใบลงชื่อ');
+          return;
+        } finally {
+          signConfirming = false;
+        }
+      }
+      newRecords.forEach(rec => {
+        if (!positionSwaps.value.some(s => String(s.id) === String(rec.id))) positionSwaps.value.unshift(rec);
+      });
+      if (!CLOUD_ENABLED && newRecords.length) savePositionSwaps();
+      if (newRecords.length) sortPositionSwaps();
       signReviewConfirmed.value = signReviewSignature.value;
+    }
+
+    // วันในช่วงที่เลือกซึ่งยังโหลดตารางเวรของรอบนั้นไม่ครบ (ถ้าพิมพ์ตอนนี้ใบจะว่างหรือไม่ครบ)
+    function signSheetNotReadyReason() {
+      if (CLOUD_ENABLED) {
+        if (!scheduleRowsReady.value) return 'ตารางเวรของรอบปัจจุบันยังโหลดไม่เสร็จ';
+        if (!spareArrivalsReady.value) return 'ข้อมูลสแปร์ยังโหลดไม่เสร็จ';
+        if (!dailyReductionsReady.value) return 'ข้อมูลการลดจุดยังโหลดไม่เสร็จ';
+      }
+      const missing = signRangeDays.value.filter(day => !getCycleContext(cycleIdForDate(day.date)));
+      if (missing.length) return `ยังโหลดตารางเวรของวันที่ ${missing[0].dateString}${missing.length > 1 ? ` และอีก ${missing.length - 1} วัน` : ''} ไม่สำเร็จ`;
+      return '';
     }
 
     function printSignSheet() {
       if (!isSupervisor.value) return;
+      const notReady = signSheetNotReadyReason();
+      if (notReady) {
+        alert(`⏳ ยังพิมพ์ใบลงชื่อไม่ได้: ${notReady}\nกรุณารอสักครู่แล้วลองอีกครั้ง`);
+        loadCyclesForDays(signRangeDays.value);
+        return;
+      }
       if (signHasReviewItems.value && signReviewConfirmed.value !== signReviewSignature.value) {
         alert('⚠️ กรุณาตรวจสอบ/แก้ไขตำแหน่งที่ระบบเสนอ แล้วกดยืนยันก่อนพิมพ์ใบลงชื่อ');
         return;
@@ -3673,6 +3720,23 @@ createApp({
     };
 
     const wageConfig = ref(JSON.parse(JSON.stringify(defaultWageConfig)));
+    // สถานะการโหลดอัตราค่าแรง/วันหยุดจากระบบกลาง: loading | ok | missing | error (โหมด local = ok เสมอ)
+    const wageConfigStatus = ref(CLOUD_ENABLED ? 'loading' : 'ok');
+    const holidaysStatus = ref(CLOUD_ENABLED ? 'loading' : 'ok');
+    // คืนข้อความปัญหา ถ้าข้อมูลที่ใช้คำนวณค่าแรงยังไม่ใช่ค่าจริงจากระบบกลาง
+    function wageInputsProblem() {
+      if (!CLOUD_ENABLED) return null;
+      const items = [['อัตราค่าแรง', wageConfigStatus.value], ['วันนักขัตฤกษ์', holidaysStatus.value]];
+      const blocked = items.filter(([, st]) => st === 'loading' || st === 'error');
+      if (blocked.length) {
+        return { block: true, text: blocked.map(([name, st]) => `${name}: ${st === 'error' ? 'อ่านจากระบบกลางไม่สำเร็จ' : 'กำลังโหลด'}`).join('\n') };
+      }
+      const missing = items.filter(([, st]) => st === 'missing');
+      if (missing.length) {
+        return { block: false, text: missing.map(([name]) => `${name}: ยังไม่มีข้อมูลที่บันทึกไว้ในระบบกลาง (ระบบกำลังใช้ค่าเริ่มต้นในโปรแกรม)`).join('\n') };
+      }
+      return null;
+    }
     const showWageSettings = ref(false);
     const selectedWageGuardDetail = ref(null);
     let unsubWage = null;
@@ -3694,11 +3758,16 @@ createApp({
       }
     }
 
-    function saveWageConfig() {
+    async function saveWageConfig() {
       if (!isAdmin.value) return;
       if (CLOUD_ENABLED) {
-        cloudWrite(fbDb.collection('wageSettings').doc('main').set(plain(wageConfig.value)));
-        alert('✅ บันทึกตั้งค่าอัตราค่าแรงขึ้นระบบกลางแล้ว');
+        try {
+          await fbDb.collection('wageSettings').doc('main').set(plain(wageConfig.value));
+          wageConfigStatus.value = 'ok';
+          alert('✅ บันทึกตั้งค่าอัตราค่าแรงขึ้นระบบกลางแล้ว');
+        } catch (e) {
+          cloudWriteError(e);
+        }
         return;
       }
       localStorage.setItem('sws_wage_config', JSON.stringify(wageConfig.value));
@@ -3715,6 +3784,7 @@ createApp({
     function refreshWageSubscription() {
       if (!CLOUD_ENABLED) return;
       if (unsubWage) { unsubWage(); unsubWage = null; }
+      wageConfigStatus.value = 'loading';
       if (isAdmin.value) {
         unsubWage = fbDb.collection('wageSettings').doc('main').onSnapshot(snap => {
           if (snap.metadata.hasPendingWrites) return;
@@ -3725,8 +3795,11 @@ createApp({
               ...d,
               positionRates: { ...defaultWageConfig.positionRates, ...(d.positionRates || {}) }
             };
+            wageConfigStatus.value = 'ok';
+          } else {
+            wageConfigStatus.value = 'missing';
           }
-        }, err => console.warn('อ่านอัตราค่าแรงไม่ได้', err));
+        }, err => { console.warn('อ่านอัตราค่าแรงไม่ได้', err); wageConfigStatus.value = 'error'; });
       } else {
         wageConfig.value = JSON.parse(JSON.stringify(defaultWageConfig));
       }
@@ -3954,18 +4027,23 @@ createApp({
 
     function exportWageCsv() {
       if (!isAdmin.value) return;
+      if (!confirmWageInputsReady()) return;
+      const cfg = wageConfig.value;
       const lines = [];
       lines.push([`สรุปอัตราค่าแรงและเงินเดือน ${currentCycle.value.name}`]);
-      lines.push(['No.', 'รหัส', 'ชื่อ-สกุล', 'ตำแหน่งหลัก', 'วันปกติ', 'PH(ทั้งหมด)', 'มาทำ PH', 'หยุด PH', 'รวมวันทำงาน', 'วันลา', 'สลับจุด(วัน)', 'ค่าแรงปกติ(400)', 'OT 1.25x(250)', 'ค่าแรง PH(400)', 'OT 2.5x(500)', 'ค่าตำแหน่งรวม', 'รายละเอียดค่าตำแหน่ง', 'เบี้ยขยัน(40/วัน)', 'รวมค่าแรงสุทธิ(บาท)']);
+      lines.push(['No.', 'รหัส', 'ชื่อ-สกุล', 'ตำแหน่งหลัก', 'วันปกติ', 'PH(ทั้งหมด)', 'มาทำ PH', 'หยุด PH', 'รวมวันทำงาน', 'วันลา', 'สลับจุด(วัน)',
+        `ค่าแรงปกติ(${cfg.baseWage})`, `OT 1.25x(${cfg.otNormal})`, `ค่าแรง PH(${cfg.holidayWage})`, `OT 2.5x(${cfg.otHoliday})`,
+        'ค่าตำแหน่งรวม', 'รายละเอียดค่าตำแหน่ง', `เบี้ยขยัน(${cfg.diligencePerDay}/วัน)`, 'รวมค่าแรงสุทธิ(บาท)', 'หมายเหตุ']);
       wageSummaries.value.forEach(r => {
         const bd = r.positionBreakdown.map(p => `${p.label} ${p.days}วันx${p.rate}=${p.amount}`).join(' | ');
         lines.push([
           r.no, r.code || '-', r.name, r.position, r.normalDays, r.phDays, r.phDaysWorked, r.phDaysOff, r.workDays, r.leaveDays, r.swappedDays,
-          r.totalBase, r.totalOt125, r.totalHolidayBase, r.totalOt250, r.totalPositionPay, bd, r.diligencePay, r.totalPay
+          r.totalBase, r.totalOt125, r.totalHolidayBase, r.totalOt250, r.totalPositionPay, bd, r.diligencePay, r.totalPay,
+          r.isSpare ? 'ตำแหน่งว่าง (ไม่รวมในยอดรวม)' : ''
         ]);
       });
       const g = wageGrandTotals.value;
-      lines.push(['', '', 'รวมทั้งหมด (เฉพาะคนประจำ)', '', '', '', '', '', g.workDays, '', '', g.base, g.ot125, g.holBase, g.ot250, g.positionPay, '', g.diligence, g.total]);
+      lines.push(['', '', 'รวมทั้งหมด (เฉพาะคนประจำ)', '', '', '', '', '', g.workDays, '', '', g.base, g.ot125, g.holBase, g.ot250, g.positionPay, '', g.diligence, g.total, '']);
 
       const blob = new Blob(['\ufeff' + lines.map(l => l.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
       const url = URL.createObjectURL(blob);
@@ -3978,8 +4056,20 @@ createApp({
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
+    // ตรวจว่าอัตราค่าแรง/วันนักขัตฤกษ์เป็นค่าจริงจากระบบกลางก่อนพิมพ์หรือส่งออก
+    function confirmWageInputsReady() {
+      const problem = wageInputsProblem();
+      if (!problem) return true;
+      if (problem.block) {
+        alert(`⛔ ยังพิมพ์/ส่งออกไม่ได้ เพราะข้อมูลที่ใช้คำนวณค่าแรงยังไม่พร้อม:\n${problem.text}\n\nกรุณารอสักครู่หรือโหลดหน้าใหม่ แล้วลองอีกครั้ง`);
+        return false;
+      }
+      return confirm(`⚠️ พบข้อมูลที่ยังไม่ได้บันทึกในระบบกลาง:\n${problem.text}\n\nยอดค่าแรงอาจไม่ตรงกับที่ต้องการ ต้องการดำเนินการต่อหรือไม่?`);
+    }
+
     function printWageSummary() {
       if (!isAdmin.value) return;
+      if (!confirmWageInputsReady()) return;
       window.print();
     }
 
@@ -4137,7 +4227,8 @@ createApp({
       const cycleDays = currentCycleDays.value;
       if (!cycleDays.length) return [];
       const start = parseDate(cycleDays[0].dateString);
-      start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+      // ถอยไปอีก 1 สัปดาห์ เพื่อตรวจการทำงานต่อเนื่อง 7 วันที่เริ่มก่อนสัปดาห์แรกของรอบ
+      start.setDate(start.getDate() - ((start.getDay() + 6) % 7) - 7);
       const end = parseDate(cycleDays[cycleDays.length - 1].dateString);
       end.setDate(end.getDate() + (6 - ((end.getDay() + 6) % 7)));
       const days = [];
@@ -4166,6 +4257,22 @@ createApp({
         weekStarts.set(fmtDate(monday), monday);
       });
       const workedDates = new Set();
+      // สัปดาห์ก่อนสัปดาห์แรกของรอบ: ใช้นับ 'วันต่อเนื่อง' เท่านั้น ไม่นำไปคิดชั่วโมง/วันต่อสัปดาห์ของรอบนี้
+      const firstMondayStr = [...weekStarts.keys()].sort()[0];
+      if (firstMondayStr) {
+        const prevMonday = parseDate(firstMondayStr);
+        prevMonday.setDate(prevMonday.getDate() - 7);
+        for (let i = 0; i < 7; i++) {
+          const date = new Date(prevMonday);
+          date.setDate(date.getDate() + i);
+          const ctx = getCycleContext(cycleIdForDate(date));
+          const row = ctx && (ctx.rows.find(r => !r.isSpare && guard.code && String(r.code || '').trim() === String(guard.code).trim())
+            || ctx.rows.find(r => !r.isSpare && String(r.name || '').trim() === String(guard.name || '').trim()));
+          if (!row) continue;
+          const idx = utcDayNum(date.getFullYear(), date.getMonth(), date.getDate()) - ctx.startDayNum;
+          if (shiftHours(row.position || guard.position, getEffectiveShift(row, idx, fmtDate(date))) > 0) workedDates.add(fmtDate(date));
+        }
+      }
       const weeks = [...weekStarts.entries()].map(([weekStart, monday]) => {
         let hours = 0, workDays = 0;
         for (let i = 0; i < 7; i++) {
@@ -4190,7 +4297,8 @@ createApp({
         const date = parseDate(dateString);
         consecutiveDays = previousDate && date.getTime() - previousDate.getTime() === 86400000 ? consecutiveDays + 1 : 1;
         maxConsecutiveDays = Math.max(maxConsecutiveDays, consecutiveDays);
-        if (consecutiveDays >= 7) {
+        // รายงานเฉพาะการครบ 7 วันที่ไปสิ้นสุดภายในสัปดาห์ของรอบนี้ (ไม่ย้อนไปตัดสินสัปดาห์ของรอบก่อนหน้า)
+        if (consecutiveDays >= 7 && dateString >= firstMondayStr) {
           const windowStart = new Date(date);
           windowStart.setDate(windowStart.getDate() - 6);
           consecutiveViolations[fmtDate(windowStart)] = 1;
@@ -4494,9 +4602,10 @@ createApp({
       fbDb.collection('settings').doc('holidays').onSnapshot(snap => {
         if (snap.metadata.hasPendingWrites) return;
         const list = snap.exists ? snap.data().list : null;
-        if (Array.isArray(list)) publicHolidays.value = list;
+        if (Array.isArray(list)) { publicHolidays.value = list; holidaysStatus.value = 'ok'; }
+        else holidaysStatus.value = 'missing';
         cloudStatus.value = 'online';
-      }, onErr('holidays'));
+      }, err => { holidaysStatus.value = 'error'; onErr('holidays')(err); });
 
       fbDb.collection('settings').doc('daily_reductions').onSnapshot(snap => {
         if (snap.metadata.hasPendingWrites) return;
