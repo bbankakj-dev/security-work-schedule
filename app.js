@@ -729,7 +729,7 @@ createApp({
       }).join(' · ');
       const marked = ['D', 'N'].flatMap(shift => reducedWorkers[shift].map(worker => `${shift} · ${worker.code} → ${worker.name}${worker.name === 'ไม่มีคนประจำลงจุดนี้' ? '' : ' (R)'}`));
       const reducedCount = normalized.D.length + normalized.N.length;
-      if (!confirm(`ยืนยันลดจุดตามวันที่ ${date} หรือไม่?\n${summary}\nเลือกทั้งหมด ${reducedCount} จุด${marked.length ? `\n\nรายการจุดและผู้ได้รับสถานะ R:\n${marked.join('\n')}` : ''}\n\nจุดที่เลือกจะไม่ถูกนับเป็นตำแหน่งขาดและไม่ต้องขอสแปร์`)) return;
+      if (!confirm(`ยืนยันลดจุดตามวันที่ ${formatDisplayDate(date)} หรือไม่?\n${summary}\nเลือกทั้งหมด ${reducedCount} จุด${marked.length ? `\n\nรายการจุดและผู้ได้รับสถานะ R:\n${marked.join('\n')}` : ''}\n\nจุดที่เลือกจะไม่ถูกนับเป็นตำแหน่งขาดและไม่ต้องขอสแปร์`)) return;
       const previous = dailyReductions.value;
       dailyReductions.value = next;
       if (!await saveDailyReductions()) {
@@ -737,7 +737,7 @@ createApp({
         return;
       }
       showDailyReductionModal.value = false;
-      alert(`✅ บันทึกการลดจุดแล้ว\n${date} · ${summary}`);
+      alert(`✅ บันทึกการลดจุดแล้ว\n${formatDisplayDate(date)} · ${summary}`);
     }
 
     function initHolidays() {
@@ -911,7 +911,7 @@ createApp({
         if (existing.isVacant) {
           const clash = formerStaff.value.find(p => Number(p.no) === Number(existing.no) && p.endDate && p.endDate >= editingStaff.value.startDate);
           if (clash) {
-            alert(`⚠️ วันที่เริ่มงานต้องอยู่หลังวันที่สิ้นสุดงานของ ${clash.name} (${clash.endDate}) ในตำแหน่งเดียวกัน กรุณาตรวจสอบวันที่เริ่มงาน`);
+            alert(`⚠️ วันที่เริ่มงานต้องอยู่หลังวันที่สิ้นสุดงานของ ${clash.name} (${formatDisplayDate(clash.endDate)}) ในตำแหน่งเดียวกัน กรุณาตรวจสอบวันที่เริ่มงาน`);
             return;
           }
         }
@@ -940,7 +940,7 @@ createApp({
     async function vacateStaff(staff) {
       if (!isAdmin.value || !staff || staff.isVacant || !endEmploymentDate.value) return;
       if (staff.startDate && endEmploymentDate.value < staff.startDate) { alert('⚠️ วันที่สิ้นสุดงานต้องไม่ก่อนวันที่เริ่มงาน'); return; }
-      if (!confirm(`ยืนยันสิ้นสุดการจ้างของ ${staff.name} (${staff.code}) วันที่ ${endEmploymentDate.value}?\n\nข้อมูลพนักงานจะถูกเก็บไว้ในประวัติพนักงาน และตำแหน่ง No.${staff.no} จะเปลี่ยนเป็นว่างเพื่อให้ระบบจัดสแปร์`)) return;
+      if (!confirm(`ยืนยันสิ้นสุดการจ้างของ ${staff.name} (${staff.code}) วันที่ ${formatDisplayDate(endEmploymentDate.value)}?\n\nข้อมูลพนักงานจะถูกเก็บไว้ในประวัติพนักงาน และตำแหน่ง No.${staff.no} จะเปลี่ยนเป็นว่างเพื่อให้ระบบจัดสแปร์`)) return;
       const record = {
         archiveId: `${staff.code || 'staff'}_${Date.now()}`,
         no: Number(staff.no), position: staff.position,
@@ -1111,14 +1111,23 @@ createApp({
       const [y, m, d] = str.split('-').map(Number);
       return new Date(y, m - 1, d);
     }
+    // Display all ISO calendar dates as day/month/year; keep ISO values in data,
+    // comparisons, Firestore documents and native date inputs unchanged.
+    function formatDisplayDate(value) {
+      if (!value) return '';
+      const match = String(value).match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (!match) return String(value);
+      return `${match[3]}/${match[2]}/${match[1]}`;
+    }
     function formatActionTimestamp(value) {
       if (!value) return '';
       const d = new Date(value);
       if (Number.isNaN(d.getTime())) return '';
-      return new Intl.DateTimeFormat('th-TH', {
-        timeZone: 'Asia/Bangkok', year: '2-digit', month: '2-digit', day: '2-digit',
+      const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit',
         hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-      }).format(d).replace(',', '');
+      }).formatToParts(d).reduce((out, part) => (out[part.type] = part.value, out), {});
+      return `${parts.day}/${parts.month}/${parts.year} ${parts.hour}:${parts.minute}`;
     }
 
     // =========================================================================
@@ -1433,7 +1442,7 @@ createApp({
       if (!person.isSpare && leaveShiftIndex.value[`${rowNo}|${dateString}`]) { alert('วันที่นี้มีรายการแจ้งลาอยู่ กรุณาแก้ไขหรือยกเลิกรายการลาก่อน'); return; }
       const today = fmtDate(new Date());
       if (dateString < today && !adminPastEditConfirmed.value) {
-        if (!confirm(`วันที่ ${dateString} เป็นวันย้อนหลัง\nยืนยันให้แก้ตารางย้อนหลังหรือไม่? การอนุญาตนี้จะใช้กับการแก้ย้อนหลังครั้งอื่นในโหมดนี้ด้วย`)) return;
+        if (!confirm(`วันที่ ${formatDisplayDate(dateString)} เป็นวันย้อนหลัง\nยืนยันให้แก้ตารางย้อนหลังหรือไม่? การอนุญาตนี้จะใช้กับการแก้ย้อนหลังครั้งอื่นในโหมดนี้ด้วย`)) return;
         adminPastEditConfirmed.value = true;
       }
       const choices = ['D','N','H','PH','L'];
@@ -1797,7 +1806,7 @@ createApp({
       const cycle = payrollCycles.value.find(c => c.id === cycleId);
       if (!cycle) {
         const list = payrollCycles.value;
-        alert(`⚠️ วันที่ ${f.date} อยู่นอกช่วงรอบเงินเดือนที่ระบบรองรับ (${list[0].name} ถึง ${list[list.length - 1].name})`);
+        alert(`⚠️ วันที่ ${formatDisplayDate(f.date)} อยู่นอกช่วงรอบเงินเดือนที่ระบบรองรับ (${list[0].name} ถึง ${list[list.length - 1].name})`);
         return;
       }
       const dayIdx = utcDayNum(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate())
@@ -1832,24 +1841,24 @@ createApp({
       // ตำแหน่งที่เปลี่ยนคนกลางรอบ: ผู้ลาต้องตรงกับผู้ครองตำแหน่งในวันที่ลา
       if (row.segments && row.segments.length > 1) {
         const onDay = rowOnDate(row, f.date);
-        if (onDay.isSpare) { alert(`⚠️ วันที่ ${f.date} ตำแหน่ง No.${f.guardNo} เป็นตำแหน่งว่าง ไม่มีผู้ปฏิบัติงานให้บันทึกลา`); return; }
+        if (onDay.isSpare) { alert(`⚠️ วันที่ ${formatDisplayDate(f.date)} ตำแหน่ง No.${f.guardNo} เป็นตำแหน่งว่าง ไม่มีผู้ปฏิบัติงานให้บันทึกลา`); return; }
         if (!samePerson(onDay, { code: f.guardCode, name: f.guardName })) {
-          alert(`⚠️ วันที่ ${f.date} ผู้ครองตำแหน่ง No.${f.guardNo} คือ ${onDay.name} (${onDay.code || '-'}) ไม่ตรงกับผู้ลาที่เลือก กรุณาเลือกใหม่`);
+          alert(`⚠️ วันที่ ${formatDisplayDate(f.date)} ผู้ครองตำแหน่ง No.${f.guardNo} คือ ${onDay.name} (${onDay.code || '-'}) ไม่ตรงกับผู้ลาที่เลือก กรุณาเลือกใหม่`);
           return;
         }
       }
       const prevShift = getEffectiveShift(row, dayIdx, f.date);
       if (prevShift === 'H') {
-        alert(`⚠️ วันที่ ${f.date} เป็นวันหยุด (H) ของ ${f.guardName} อยู่แล้ว`);
+        alert(`⚠️ วันที่ ${formatDisplayDate(f.date)} เป็นวันหยุด (H) ของ ${f.guardName} อยู่แล้ว`);
         return;
       }
       if (prevShift === 'R') {
-        alert(`⚠️ วันที่ ${f.date} ของ ${f.guardName} ถูกกำหนดเป็น R (ลดจุด) อยู่แล้ว ไม่ต้องบันทึกเป็นวันลา`);
+        alert(`⚠️ วันที่ ${formatDisplayDate(f.date)} ของ ${f.guardName} ถูกกำหนดเป็น R (ลดจุด) อยู่แล้ว ไม่ต้องบันทึกเป็นวันลา`);
         return;
       }
       const sameLeaveDate = !!editRecord && f.date === editRecord.date;
       if (prevShift === 'L' && !sameLeaveDate) {
-        alert(`⚠️ วันที่ ${f.date} มีบันทึกลาของ ${f.guardName} อยู่แล้ว`);
+        alert(`⚠️ วันที่ ${formatDisplayDate(f.date)} มีบันทึกลาของ ${f.guardName} อยู่แล้ว`);
         return;
       }
 
@@ -1888,7 +1897,7 @@ createApp({
         persistLeaveUpdate(editRecord);
         showLeaveModal.value = false;
         editingLeaveId.value = null;
-        alert(`✅ แก้ไขรายการลาเรียบร้อยแล้ว\nผู้ลา: ${f.guardName}\nวันที่ ${editRecord.date} กะ${editRecord.shift === 'N' ? 'ดึก' : 'เช้า'}`);
+        alert(`✅ แก้ไขรายการลาเรียบร้อยแล้ว\nผู้ลา: ${f.guardName}\nวันที่ ${formatDisplayDate(editRecord.date)} กะ${editRecord.shift === 'N' ? 'ดึก' : 'เช้า'}`);
         return;
       }
 
@@ -1920,11 +1929,11 @@ createApp({
         localStorage.setItem(`sws_schedule_v3_${cycleId}`, JSON.stringify(allRows));
       }
       showLeaveModal.value = false;
-      alert(`✅ บันทึกคนลาสำเร็จ\nผู้ลา: ${f.guardName}\nวันที่ ${newRecord.date} กะ${shift === 'N' ? 'ดึก' : 'เช้า'} (${cycle.name})\nระบบนับเป็นยอดที่ต้องขอสแปร์ 1 อัตรา`);
+      alert(`✅ บันทึกคนลาสำเร็จ\nผู้ลา: ${f.guardName}\nวันที่ ${formatDisplayDate(newRecord.date)} กะ${shift === 'N' ? 'ดึก' : 'เช้า'} (${cycle.name})\nระบบนับเป็นยอดที่ต้องขอสแปร์ 1 อัตรา`);
     }
 
     function cancelLeave(record) {
-      if (!confirm(`คุณต้องการยกเลิกการลาของ ${record.guardName} วันที่ ${record.date} หรือไม่?`)) return;
+      if (!confirm(`คุณต้องการยกเลิกการลาของ ${record.guardName} วันที่ ${formatDisplayDate(record.date)} หรือไม่?`)) return;
 
       leaveRecords.value = leaveRecords.value.filter(r => r.id !== record.id);
       persistLeaveRemove(record);
@@ -2424,7 +2433,7 @@ createApp({
         const stats = getSpareWeeklyGddlStats(candidate, current.id, current);
         const previousStats = getSpareWeeklyGddlStats(current);
         if (stats.violationScore > previousStats.violationScore) {
-          alert(`⚠️ แก้ไขไม่ได้: สัปดาห์ ${stats.weekStart} ถึง ${stats.weekEnd} จะเป็น ${stats.weekDays} วัน / ${stats.weekHours} ชม. (เกณฑ์ไม่เกิน ${GDDL_MAX_WEEK_DAYS} วัน และ ${GDDL_MAX_WEEK_HOURS} ชม.)`);
+          alert(`⚠️ แก้ไขไม่ได้: สัปดาห์ ${formatDisplayDate(stats.weekStart)} ถึง ${formatDisplayDate(stats.weekEnd)} จะเป็น ${stats.weekDays} วัน / ${stats.weekHours} ชม. (เกณฑ์ไม่เกิน ${GDDL_MAX_WEEK_DAYS} วัน และ ${GDDL_MAX_WEEK_HOURS} ชม.)`);
           return;
         }
         try {
@@ -2656,12 +2665,7 @@ createApp({
     }
 
     function formatSpareAvailableDate(dateString) {
-      const date = parseDate(dateString);
-      if (isNaN(date.getTime())) return dateString || '';
-      const day = String(date.getDate()).padStart(2, '0');
-      const month = String(date.getMonth() + 1).padStart(2, '0');
-      const year = String(date.getFullYear() + 543).slice(-2);
-      return `${day}/${month}/${year}`;
+      return formatDisplayDate(dateString);
     }
 
     // เปิดหน้าต่างบันทึกสแปร์ (กำหนดวันที่/กะ/จุดที่เข้าแทน ล่วงหน้าได้ เช่น กดจากรายการจุดขาด)
@@ -2784,7 +2788,7 @@ createApp({
           alert(`⚠️ บันทึกไม่ได้: ${name} จะทำงานต่อเนื่องครบ 7 วัน (เริ่ม ${worsenedLimit.slice('consecutive:'.length)}) ซึ่งเกินเกณฑ์`);
           return;
         }
-        alert(`⚠️ บันทึกไม่ได้: ${name} จะทำงาน ${gddl.targetWeekDays} วัน / ${gddl.targetWeekHours} ชม. ในสัปดาห์ ${gddl.weekStart} ถึง ${gddl.weekEnd} (เกณฑ์ไม่เกิน ${GDDL_MAX_WEEK_DAYS} วัน และ ${GDDL_MAX_WEEK_HOURS} ชม.)`);
+        alert(`⚠️ บันทึกไม่ได้: ${name} จะทำงาน ${gddl.targetWeekDays} วัน / ${gddl.targetWeekHours} ชม. ในสัปดาห์ ${formatDisplayDate(gddl.weekStart)} ถึง ${formatDisplayDate(gddl.weekEnd)} (เกณฑ์ไม่เกิน ${GDDL_MAX_WEEK_DAYS} วัน และ ${GDDL_MAX_WEEK_HOURS} ชม.)`);
         return;
       }
       const taken = spareArrivals.value.find(a => a.id !== (editRecord && editRecord.id) && a.date === f.date && a.shift === f.shift && Number(a.positionNo) === posNo);
@@ -2815,7 +2819,7 @@ createApp({
         persistSpareUpdate(editRecord);
         showSpareModal.value = false;
         editingSpareArrivalId.value = null;
-        alert(`✅ แก้ไขรายการสแปร์เรียบร้อยแล้ว\n${name} · ${f.date} กะ${f.shift === 'N' ? 'ดึก' : 'เช้า'}\nแทนจุด: ${editRecord.positionText}`);
+        alert(`✅ แก้ไขรายการสแปร์เรียบร้อยแล้ว\n${name} · ${formatDisplayDate(f.date)} กะ${f.shift === 'N' ? 'ดึก' : 'เช้า'}\nแทนจุด: ${editRecord.positionText}`);
         return;
       }
       const rec = {
@@ -2839,11 +2843,11 @@ createApp({
       sortSpareArrivals();
       persistSpareAdd(rec);
       showSpareModal.value = false;
-      alert(`✅ บันทึกสแปร์ที่มาปฏิบัติงานแล้ว\n${name} · ${rec.date} กะ${rec.shift === 'N' ? 'ดึก' : 'เช้า'}\nแทนจุด: ${rec.positionText}`);
+      alert(`✅ บันทึกสแปร์ที่มาปฏิบัติงานแล้ว\n${name} · ${formatDisplayDate(rec.date)} กะ${rec.shift === 'N' ? 'ดึก' : 'เช้า'}\nแทนจุด: ${rec.positionText}`);
     }
 
     function cancelSpare(rec) {
-      if (!confirm(`ลบรายการสแปร์ ${rec.name} วันที่ ${rec.date} กะ${rec.shift === 'N' ? 'ดึก' : 'เช้า'} หรือไม่?`)) return;
+      if (!confirm(`ลบรายการสแปร์ ${rec.name} วันที่ ${formatDisplayDate(rec.date)} กะ${rec.shift === 'N' ? 'ดึก' : 'เช้า'} หรือไม่?`)) return;
       spareArrivals.value = spareArrivals.value.filter(a => a.id !== rec.id);
       persistSpareRemove(rec);
     }
@@ -3525,7 +3529,7 @@ createApp({
     function exportAdminScheduleCsv() {
       if (!isAdmin.value) return;
       const rows = adminEditGridRows.value, days = adminEditDays.value;
-      const lines = [[`ตารางแก้ไข Admin ${adminEditStartDate.value} ถึง ${adminEditEndDate.value}`], ['No.', 'ตำแหน่ง', 'รหัส', 'ชื่อ-สกุล', ...days.map(d => `${d.date.getDate()}/${d.date.getMonth()+1}`)]];
+      const lines = [[`ตารางแก้ไข Admin ${formatDisplayDate(adminEditStartDate.value)} ถึง ${formatDisplayDate(adminEditEndDate.value)}`], ['No.', 'ตำแหน่ง', 'รหัส', 'ชื่อ-สกุล', ...days.map(d => `${d.date.getDate()}/${d.date.getMonth()+1}`)]];
       rows.forEach(row => {
         lines.push([row.no, row.position, row.code || '-', row.name, ...days.map(d => adminEditDisplayShift(row, d.dateString))]);
       });
@@ -3546,7 +3550,7 @@ createApp({
     function buildScheduleCsv() {
       const { days, rows, stats } = schedPrint.value;
       const lines = [];
-      lines.push([`ตารางเวรรวม ${schedStartDate.value} ถึง ${schedEndDate.value}`]);
+      lines.push([`ตารางเวรรวม ${formatDisplayDate(schedStartDate.value)} ถึง ${formatDisplayDate(schedEndDate.value)}`]);
       lines.push(['No.', 'ตำแหน่ง', 'รหัส', 'ชื่อ-สกุล', ...days.map(d => `${d.dayNumber}/${d.monthNumber} ${d.dayName}`), 'D', 'N', 'PH', 'หยุด (H)', 'ลดจุด (R)', 'ลา (L)', 'รวมวันทำงาน']);
       rows.forEach(r => lines.push([r.no, r.position, r.code || '-', r.name, ...r.shifts, r.d, r.n, r.ph, r.h, r.r, r.l, r.workDays]));
       lines.push([]);
@@ -3562,15 +3566,15 @@ createApp({
       lines.push([]);
       lines.push(['รายการแจ้งลา (ขอสแปร์)']);
       lines.push(['วันที่', 'กะ', 'รหัส', 'ชื่อ-สกุล', 'ตำแหน่ง', 'เหตุผล', 'ผู้บันทึก', 'เวลาบันทึก', 'แก้ไขล่าสุด', 'แก้ไขโดย']);
-      schedLeaveInRange.value.forEach(r => lines.push([r.date, r.shift, r.guardCode || '-', r.guardName, r.position, r.reason, r.loggedBy, formatActionTimestamp(r.timestamp), formatActionTimestamp(r.updatedAt), r.updatedBy || '']));
+      schedLeaveInRange.value.forEach(r => lines.push([formatDisplayDate(r.date), r.shift, r.guardCode || '-', r.guardName, r.position, r.reason, r.loggedBy, formatActionTimestamp(r.timestamp), formatActionTimestamp(r.updatedAt), r.updatedBy || '']));
       lines.push([]);
       lines.push(['สแปร์ที่มาปฏิบัติงาน']);
       lines.push(['วันที่', 'กะ', 'แทนจุด', 'รหัส', 'ชื่อ-สกุล', 'หมายเหตุ', 'ผู้บันทึก', 'เวลาบันทึก', 'แก้ไขล่าสุด', 'แก้ไขโดย']);
-      schedSpareInRange.value.forEach(r => lines.push([r.date, r.shift, r.positionText || '-', r.code || '-', r.name, r.note || '', r.loggedBy, formatActionTimestamp(r.timestamp), formatActionTimestamp(r.updatedAt || r.editedAt), r.updatedBy || r.editedBy || '']));
+      schedSpareInRange.value.forEach(r => lines.push([formatDisplayDate(r.date), r.shift, r.positionText || '-', r.code || '-', r.name, r.note || '', r.loggedBy, formatActionTimestamp(r.timestamp), formatActionTimestamp(r.updatedAt || r.editedAt), r.updatedBy || r.editedBy || '']));
       lines.push([]);
       lines.push(['สรุปรายการลดจุดปฏิบัติงาน']);
       lines.push(['วันที่', 'กะ', 'Dailywork', 'ตำแหน่ง', 'ผู้ปฏิบัติงาน / สถานะ']);
-      schedReductionsInRange.value.forEach(r => lines.push([r.date, r.shift, r.code, r.position || '-', r.label]));
+      schedReductionsInRange.value.forEach(r => lines.push([formatDisplayDate(r.date), r.shift, r.code, r.position || '-', r.label]));
       return lines.map(l => l.map(csvCell).join(',')).join('\r\n');
     }
 
@@ -3613,15 +3617,15 @@ createApp({
       } else if (section === 'leaves') {
         lines.push(['2. รายการแจ้งคนลา (ขอสแปร์)']);
         lines.push(['วันที่', 'กะ', 'รหัส', 'ชื่อ-สกุล', 'ตำแหน่ง', 'เหตุผล', 'ผู้บันทึก', 'เวลาบันทึก', 'แก้ไขล่าสุด', 'แก้ไขโดย']);
-        schedLeaveInRange.value.forEach(r => lines.push([r.date, r.shift, r.guardCode || '-', r.guardName, r.position, r.reason, r.loggedBy, formatActionTimestamp(r.timestamp), formatActionTimestamp(r.updatedAt), r.updatedBy || '']));
+        schedLeaveInRange.value.forEach(r => lines.push([formatDisplayDate(r.date), r.shift, r.guardCode || '-', r.guardName, r.position, r.reason, r.loggedBy, formatActionTimestamp(r.timestamp), formatActionTimestamp(r.updatedAt), r.updatedBy || '']));
       } else if (section === 'spare-log') {
         lines.push(['3. รายการสแปร์ที่มาปฏิบัติงาน']);
         lines.push(['วันที่', 'กะ', 'แทนจุด', 'รหัส', 'ชื่อ-สกุล', 'หมายเหตุ', 'ผู้บันทึก', 'เวลาบันทึก', 'แก้ไขล่าสุด', 'แก้ไขโดย']);
-        schedSpareInRange.value.forEach(r => lines.push([r.date, r.shift, r.positionText || '-', r.code || '-', r.name, r.note || '', r.loggedBy, formatActionTimestamp(r.timestamp), formatActionTimestamp(r.updatedAt || r.editedAt), r.updatedBy || r.editedBy || '']));
+        schedSpareInRange.value.forEach(r => lines.push([formatDisplayDate(r.date), r.shift, r.positionText || '-', r.code || '-', r.name, r.note || '', r.loggedBy, formatActionTimestamp(r.timestamp), formatActionTimestamp(r.updatedAt || r.editedAt), r.updatedBy || r.editedBy || '']));
       } else if (section === 'reductions') {
         lines.push(['4. สรุปรายการลดจุดปฏิบัติงาน']);
         lines.push(['วันที่', 'กะ', 'Dailywork', 'ตำแหน่ง', 'ผู้ปฏิบัติงาน / สถานะ']);
-        schedReductionsInRange.value.forEach(r => lines.push([r.date, r.shift, r.code, r.position || '-', r.label]));
+        schedReductionsInRange.value.forEach(r => lines.push([formatDisplayDate(r.date), r.shift, r.code, r.position || '-', r.label]));
       } else return;
       const csv = lines.map(line => line.map(csvCell).join(',')).join('\r\n');
       const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
@@ -3686,7 +3690,7 @@ createApp({
           notes: { D: [], N: [] },
           review: { D: [], N: [] },
           dayFullName: SIGN_DAY_FULL_TH[date.getDay()],
-          dateThai: `${date.getDate()} ${SIGN_MONTH_TH[date.getMonth()]} ${date.getFullYear() + 543}`,
+          dateThai: formatDisplayDate(day.dateString),
           holidayName: isPublicHoliday(day.dateString) ? (getHolidayName(day.dateString) || 'วันหยุดนักขัตฤกษ์') : ''
         };
         if (!ctx) return out;
@@ -3777,7 +3781,7 @@ createApp({
 
     function cancelSignLockedAssignment(rec) {
       if (!isSupervisor.value || !rec) return;
-      if (!confirm(`ยกเลิกการล็อกตำแหน่งของ ${rec.fromGuardName} วันที่ ${rec.date} กะ${rec.shift === 'N' ? 'ดึก' : 'เช้า'} หรือไม่? จุดนี้จะกลับมาเป็นตำแหน่งว่าง และต้องตรวจ/ยืนยันใหม่ก่อนพิมพ์`)) return;
+      if (!confirm(`ยกเลิกการล็อกตำแหน่งของ ${rec.fromGuardName} วันที่ ${formatDisplayDate(rec.date)} กะ${rec.shift === 'N' ? 'ดึก' : 'เช้า'} หรือไม่? จุดนี้จะกลับมาเป็นตำแหน่งว่าง และต้องตรวจ/ยืนยันใหม่ก่อนพิมพ์`)) return;
       signReassignments.value = { ...signReassignments.value, [rec.key]: '' };
       positionSwaps.value = positionSwaps.value.filter(item => String(item.id) !== String(rec.id));
       persistSwapRemove(rec);
@@ -3793,7 +3797,7 @@ createApp({
           && (Number(s.fromGuardNo) === Number(item.worker.no) || Number(s.toPositionNo) === Number(item.selectedNo)))
         || spareArrivals.value.some(a => a.date === item.dateString && a.shift === item.shift && Number(a.positionNo) === Number(item.selectedNo)));
       if (conflicts.length) {
-        alert(`⚠️ ยืนยันไม่ได้ เนื่องจากมีการใช้ต้นทางหรือจุดปลายทางแล้ว:\n${conflicts.map(item => `${item.dateString} กะ${item.shift} · ${item.worker.name}`).join('\n')}\nกรุณาโหลดข้อมูลใหม่แล้วตรวจสอบอีกครั้ง`);
+        alert(`⚠️ ยืนยันไม่ได้ เนื่องจากมีการใช้ต้นทางหรือจุดปลายทางแล้ว:\n${conflicts.map(item => `${formatDisplayDate(item.dateString)} กะ${item.shift} · ${item.worker.name}`).join('\n')}\nกรุณาโหลดข้อมูลใหม่แล้วตรวจสอบอีกครั้ง`);
         return;
       }
       const newRecords = [];
@@ -3841,7 +3845,7 @@ createApp({
         if (!dailyReductionsReady.value) return 'ข้อมูลการลดจุดยังโหลดไม่เสร็จ';
       }
       const missing = signRangeDays.value.filter(day => !getCycleContext(cycleIdForDate(day.date)));
-      if (missing.length) return `ยังโหลดตารางเวรของวันที่ ${missing[0].dateString}${missing.length > 1 ? ` และอีก ${missing.length - 1} วัน` : ''} ไม่สำเร็จ`;
+      if (missing.length) return `ยังโหลดตารางเวรของวันที่ ${formatDisplayDate(missing[0].dateString)}${missing.length > 1 ? ` และอีก ${missing.length - 1} วัน` : ''} ไม่สำเร็จ`;
       return '';
     }
 
@@ -4042,12 +4046,12 @@ createApp({
       sortPositionSwaps();
       persistSwapAdd(rec);
       showSwapModal.value = false;
-      alert(`✅ บันทึกสลับจุดเรียบร้อยแล้ว\n${rec.fromGuardName} (${rec.fromPositionName})\n➔ ไปทำแทน: No.${rec.toPositionNo} ${rec.toPositionName}\nวันที่ ${rec.date} กะ${rec.shift === 'N' ? 'ดึก' : 'เช้า'}`);
+      alert(`✅ บันทึกสลับจุดเรียบร้อยแล้ว\n${rec.fromGuardName} (${rec.fromPositionName})\n➔ ไปทำแทน: No.${rec.toPositionNo} ${rec.toPositionName}\nวันที่ ${formatDisplayDate(rec.date)} กะ${rec.shift === 'N' ? 'ดึก' : 'เช้า'}`);
     }
 
     function cancelSwap(rec) {
       if (!isSupervisor.value) return;
-      if (!confirm(`ยกเลิกการสลับจุดของ ${rec.fromGuardName} วันที่ ${rec.date} กะ${rec.shift === 'N' ? 'ดึก' : 'เช้า'} หรือไม่?`)) return;
+      if (!confirm(`ยกเลิกการสลับจุดของ ${rec.fromGuardName} วันที่ ${formatDisplayDate(rec.date)} กะ${rec.shift === 'N' ? 'ดึก' : 'เช้า'} หรือไม่?`)) return;
       positionSwaps.value = positionSwaps.value.filter(s => s.id !== rec.id);
       persistSwapRemove(rec);
     }
@@ -4789,8 +4793,8 @@ createApp({
       for (const move of ordered) {
         const assignments = transferAssignmentsAtDate(move.effectiveDate, applied);
         const person = assignments.get(Number(move.fromNo));
-        if (!person?.code || person.code !== move.code) return { ok: false, error: `${move.name} ไม่ได้อยู่ที่ No.${move.fromNo} ในวันที่ ${move.effectiveDate}` };
-        if (assignments.get(Number(move.toNo))) return { ok: false, error: `No.${move.toNo} ยังมีผู้ครองตำแหน่งในวันที่ ${move.effectiveDate}` };
+        if (!person?.code || person.code !== move.code) return { ok: false, error: `${move.name} ไม่ได้อยู่ที่ No.${move.fromNo} ในวันที่ ${formatDisplayDate(move.effectiveDate)}` };
+        if (assignments.get(Number(move.toNo))) return { ok: false, error: `No.${move.toNo} ยังมีผู้ครองตำแหน่งในวันที่ ${formatDisplayDate(move.effectiveDate)}` };
         const sourceSlot = nextStaff.find(p => Number(p.no) === Number(move.fromNo));
         const dayBefore = parseDate(move.effectiveDate); dayBefore.setDate(dayBefore.getDate() - 1);
         const targetSlot = nextStaff.find(p => Number(p.no) === Number(move.toNo));
@@ -4860,11 +4864,11 @@ createApp({
         const explain = x => {
           const weekly = (x.stats.weekViolations || []).map(w => {
             const weekEnd = parseDate(w.weekStart); weekEnd.setDate(weekEnd.getDate() + 6);
-            return `สัปดาห์ ${w.weekStart}–${fmtDate(weekEnd)}: ${w.days} วัน / ${w.hours} ชม. [${w.dates.join(', ')}]`;
+            return `สัปดาห์ ${formatDisplayDate(w.weekStart)}–${formatDisplayDate(fmtDate(weekEnd))}: ${w.days} วัน / ${w.hours} ชม. [${w.dates.map(formatDisplayDate).join(', ')}]`;
           });
           const consecutive = Object.keys(x.stats.consecutiveViolations || {}).map(start => {
             const end = parseDate(start); end.setDate(end.getDate() + 6);
-            return `ทำงานต่อเนื่องครบ 7 วัน ${start}–${fmtDate(end)}`;
+            return `ทำงานต่อเนื่องครบ 7 วัน ${formatDisplayDate(start)}–${formatDisplayDate(fmtDate(end))}`;
           });
           return `${x.guard.name}: สูงสุด ${x.stats.maxWeekDays} วัน / ${x.stats.maxWeek} ชม. ต่อสัปดาห์ · ติดกันสูงสุด ${x.stats.maxConsecutiveDays || 0} วัน${weekly.length ? `\n  ${weekly.join('\n  ')}` : ''}${consecutive.length ? `\n  ${consecutive.join('\n  ')}` : ''}`;
         };
@@ -4873,7 +4877,7 @@ createApp({
       }
       if (!changedRows.length && !hasTransfers) { resetScheduleEditState(); alert('ไม่มีการเปลี่ยนแปลง'); return; }
       const changedCycleIds = Object.keys(changedByCycle).filter(id => changedByCycle[id].length);
-      const transferSummary = [...new Set(transferDrafts.value.map(m => m.effectiveDate))].sort().join(', ');
+      const transferSummary = [...new Set(transferDrafts.value.map(m => m.effectiveDate))].sort().map(formatDisplayDate).join(', ');
       const summary = `${changedRows.length ? `\n- แก้ตาราง ${changedRows.length} ตำแหน่ง ใน ${changedCycleIds.length} รอบเงินเดือน (${changedCycleIds.join(', ')})` : ''}${hasTransfers ? `\n- ย้ายตำแหน่ง ${transferDrafts.value.length} รายการ วันที่มีผล ${transferSummary}` : ''}`;
       if (!confirm('ยืนยันบันทึกการแก้ไขตารางและย้ายตำแหน่งหรือไม่?' + summary + '\nการบันทึกจะมีผลกับตารางจริงและประวัติพนักงาน')) return;
 
@@ -4992,7 +4996,7 @@ createApp({
       transferDrafts.value = []; transferFromNo.value = ''; transferToNo.value = '';
       resetScheduleEditState();
       if (changedRows.length) await loadScheduleEditHistory();
-      alert(hasTransfers ? `✅ บันทึกการย้ายตำแหน่ง ${transferRecord.transfers.length} รายการแล้ว\nวันที่มีผล: ${transferRecord.effectiveDates.join(', ')}` : '✅ บันทึกการแก้ไขตารางเวรแล้ว');
+      alert(hasTransfers ? `✅ บันทึกการย้ายตำแหน่ง ${transferRecord.transfers.length} รายการแล้ว\nวันที่มีผล: ${transferRecord.effectiveDates.map(formatDisplayDate).join(', ')}` : '✅ บันทึกการแก้ไขตารางเวรแล้ว');
     }
 
     async function loadScheduleEditHistory() {
@@ -5998,6 +6002,7 @@ createApp({
       scheduleRowsReady,
       isWeekend,
       getEffectiveShift,
+      formatDisplayDate,
       formatActionTimestamp,
       getScheduleGddlStats,
       getShiftStyle,

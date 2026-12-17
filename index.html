@@ -441,7 +441,7 @@
                     <template v-if="guard.segments && guard.segments.length > 1">
                       <div v-for="(seg, si) in guard.segments" :key="'n'+si" class="leading-tight text-[11px]">
                         {{ seg.name }}
-                        <span class="text-[9px] text-slate-500 font-normal">({{ seg.startDate.slice(8) }}/{{ seg.startDate.slice(5, 7) }} - {{ seg.endDate.slice(8) }}/{{ seg.endDate.slice(5, 7) }})</span>
+                        <span class="text-[9px] text-slate-500 font-normal">({{ formatDisplayDate(seg.startDate) }} - {{ formatDisplayDate(seg.endDate) }})</span>
                       </div>
                     </template>
                     <template v-else>{{ guard.name }}</template>
@@ -570,7 +570,7 @@
             <span v-if="scheduleEditDirty" class="font-bold"> · มีข้อมูลรอบันทึก</span>
           </div>
           <div v-if="scheduleEditMode && adminEditLastChange" class="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900 no-print">
-            แก้ไขล่าสุด: {{ adminEditLastChange.date }} · No.{{ adminEditLastChange.no }} {{ adminEditLastChange.name }} · กะเดิม <b>{{ adminEditLastChange.before }}</b> → กะใหม่ <b>{{ adminEditLastChange.after }}</b>
+            แก้ไขล่าสุด: {{ formatDisplayDate(adminEditLastChange.date) }} · No.{{ adminEditLastChange.no }} {{ adminEditLastChange.name }} · กะเดิม <b>{{ adminEditLastChange.before }}</b> → กะใหม่ <b>{{ adminEditLastChange.after }}</b>
           </div>
 
           <div v-if="!scheduleEditMode" class="rounded-xl border border-violet-200 bg-violet-50 p-3 space-y-2 no-print">
@@ -600,7 +600,7 @@
                 <div class="mt-1 max-h-48 overflow-auto space-y-1">
                   <div v-for="group in entry.details" :key="entry.revisionId+'-'+group.cycleId+'-'+group.no" class="border-t border-slate-100 pt-1">
                     <b>รอบ {{ group.cycleId }} · No.{{ group.no }} {{ group.name || group.position }}</b>
-                    <span v-for="cell in group.cells" :key="group.no+'-'+cell.date" class="ml-2 inline-block">{{ cell.date }} {{ cell.name || cell.code || '' }}: {{ cell.before }} → {{ cell.after }}</span>
+                    <span v-for="cell in group.cells" :key="group.no+'-'+cell.date" class="ml-2 inline-block">{{ formatDisplayDate(cell.date) }} {{ cell.name || cell.code || '' }}: {{ cell.before }} → {{ cell.after }}</span>
                   </div>
                 </div>
               </details>
@@ -631,7 +631,7 @@
             <button @click="addPositionTransferDraft" :disabled="!scheduleEditMode" class="rounded-lg bg-sky-700 px-3 py-2 text-white font-bold disabled:opacity-50">เพิ่มรายการย้าย</button>
             <div v-if="transferDrafts.length" class="space-y-1">
               <div v-for="(move, index) in transferDrafts" :key="move.code+'-'+index" class="flex items-center justify-between rounded-md bg-white border border-sky-200 px-3 py-2 text-sm">
-                <span><b>{{ move.name }}</b> · No.{{ move.fromNo }} {{ move.fromPosition }} → No.{{ move.toNo }} {{ move.toPosition }} · มีผล {{ move.effectiveDate }}</span>
+                <span><b>{{ move.name }}</b> · No.{{ move.fromNo }} {{ move.fromPosition }} → No.{{ move.toNo }} {{ move.toPosition }} · มีผล {{ formatDisplayDate(move.effectiveDate) }}</span>
                 <button @click="removePositionTransferDraft(index)" class="text-rose-700 underline">เอาออก</button>
               </div>
             </div>
@@ -652,8 +652,8 @@
               </tr></thead>
               <tbody>
                 <tr v-for="row in adminEditGridRows" :key="'admin-row-'+row.key" class="border-t border-slate-200">
-                  <td @click="toggleSelectGuard(row.id)" class="admin-sticky-1 bg-white p-1 text-center font-bold cursor-pointer">{{ row.no }}</td><td class="admin-sticky-2 bg-white p-1">{{ row.position }}</td><td class="admin-sticky-3 bg-white p-1">{{ row.code || '—' }}</td><td @click="toggleSelectGuard(row.id)" class="admin-sticky-4 bg-white p-1 font-semibold cursor-pointer" :class="selectedGuardId === row.id ? '!bg-amber-200 !text-amber-950' : ''">{{ row.name }}<span class="block text-[9px] text-slate-500 font-normal">{{ row.startDate }} – {{ row.endDate }}</span></td>
-                  <td v-for="(day, idx) in adminEditDays" :key="'admin-cell-'+row.key+'-'+idx" @click="toggleSelectDate(day.dateString); scheduleEditMode && day.dateString >= row.startDate && day.dateString <= row.endDate && adminEditShift(row.no,day.dateString)" :title="row.name + ' · ' + day.dateString" :class="[getShiftStyle(adminEditDisplayShift(row,day.dateString), selectedDateStr === day.dateString), selectedGuardId === row.id ? 'ring-1 ring-inset ring-amber-300' : '', scheduleEditMode && day.dateString >= row.startDate && day.dateString <= row.endDate ? 'cursor-pointer hover:ring-2 hover:ring-amber-400' : '', selectedGuardId === row.id && selectedDateStr === day.dateString ? '!bg-amber-400 !text-slate-950' : '']" class="p-1 text-center font-bold border-l border-slate-200">{{ adminEditDisplayShift(row,day.dateString) }}</td>
+                  <td @click="toggleSelectGuard(row.id)" class="admin-sticky-1 bg-white p-1 text-center font-bold cursor-pointer">{{ row.no }}</td><td class="admin-sticky-2 bg-white p-1">{{ row.position }}</td><td class="admin-sticky-3 bg-white p-1">{{ row.code || '—' }}</td><td @click="toggleSelectGuard(row.id)" class="admin-sticky-4 bg-white p-1 font-semibold cursor-pointer" :class="selectedGuardId === row.id ? '!bg-amber-200 !text-amber-950' : ''">{{ row.name }}<span class="block text-[9px] text-slate-500 font-normal">{{ formatDisplayDate(row.startDate) }} – {{ formatDisplayDate(row.endDate) }}</span></td>
+                  <td v-for="(day, idx) in adminEditDays" :key="'admin-cell-'+row.key+'-'+idx" @click="toggleSelectDate(day.dateString); scheduleEditMode && day.dateString >= row.startDate && day.dateString <= row.endDate && adminEditShift(row.no,day.dateString)" :title="row.name + ' · ' + formatDisplayDate(day.dateString)" :class="[getShiftStyle(adminEditDisplayShift(row,day.dateString), selectedDateStr === day.dateString), selectedGuardId === row.id ? 'ring-1 ring-inset ring-amber-300' : '', scheduleEditMode && day.dateString >= row.startDate && day.dateString <= row.endDate ? 'cursor-pointer hover:ring-2 hover:ring-amber-400' : '', selectedGuardId === row.id && selectedDateStr === day.dateString ? '!bg-amber-400 !text-slate-950' : '']" class="p-1 text-center font-bold border-l border-slate-200">{{ adminEditDisplayShift(row,day.dateString) }}</td>
                 </tr>
               </tbody>
               <tfoot class="sticky bottom-0 z-20 bg-slate-900 text-white font-bold shadow-lg">
@@ -662,11 +662,11 @@
               </tfoot>
             </table>
           </div>
-          <div class="text-xs text-slate-500">ช่วง {{ adminEditStartDate }} ถึง {{ adminEditEndDate }} · รอบที่เกี่ยวข้อง: {{ adminEditCycleIds.join(', ') }} · แยกแถวตามผู้ครองตำแหน่งและวันเริ่ม/สิ้นสุด; วันที่อื่นแสดง “-” · ช่วงตำแหน่งว่างแสดงแพทเทิร์นเพื่อแก้ไขได้แต่ไม่นับยอดคน · ประวัติการย้ายตำแหน่งที่บันทึกแล้ว {{ positionTransfers.length }} รายการ</div>
+          <div class="text-xs text-slate-500">ช่วง {{ formatDisplayDate(adminEditStartDate) }} ถึง {{ formatDisplayDate(adminEditEndDate) }} · รอบที่เกี่ยวข้อง: {{ adminEditCycleIds.join(', ') }} · แยกแถวตามผู้ครองตำแหน่งและวันเริ่ม/สิ้นสุด; วันที่อื่นแสดง “-” · ช่วงตำแหน่งว่างแสดงแพทเทิร์นเพื่อแก้ไขได้แต่ไม่นับยอดคน · ประวัติการย้ายตำแหน่งที่บันทึกแล้ว {{ positionTransfers.length }} รายการ</div>
           <div v-if="positionTransferHistory.length" class="rounded-lg border border-slate-200 p-3 no-print">
             <h3 class="font-bold text-slate-800 mb-2">ประวัติการย้ายตำแหน่งล่าสุด</h3>
             <div v-for="record in positionTransferHistory" :key="record.id" class="border-t border-slate-100 py-1.5 text-xs">
-              <b>{{ record.effectiveDate }}</b> · <span v-for="(move, idx) in record.transfers" :key="record.id+'-'+idx">{{ idx ? ' · ' : '' }}{{ move.name }}: No.{{ move.fromNo }} {{ move.fromPosition }} → No.{{ move.toNo }} {{ move.toPosition }}</span>
+              <b>{{ formatDisplayDate(record.effectiveDate) }}</b> · <span v-for="(move, idx) in record.transfers" :key="record.id+'-'+idx">{{ idx ? ' · ' : '' }}{{ move.name }}: No.{{ move.fromNo }} {{ move.fromPosition }} → No.{{ move.toNo }} {{ move.toPosition }}</span>
               <span class="text-slate-500"> · บันทึกโดย {{ record.createdBy || 'Admin' }}</span>
             </div>
           </div>
@@ -723,7 +723,7 @@
                    :class="selectedSpareDate === p.dateString ? 'bg-amber-100/70 border-l-4 border-l-amber-500 font-medium' : 'hover:bg-slate-50 border-l-4 border-l-transparent'"
                    class="px-2.5 py-1.5 flex flex-wrap items-center gap-2 cursor-pointer transition">
                 <span class="font-mono font-bold" :class="selectedSpareDate === p.dateString ? 'text-amber-950 font-black' : ''">
-                  {{ p.dateString }} ({{ p.dayName }})
+                  {{ formatDisplayDate(p.dateString) }} ({{ p.dayName }})
                 </span>
                 <span>{{ p.shift === 'D' ? '☀️ กะเช้า' : '🌙 กะดึก' }}</span>
                 <span class="text-slate-600">ขอ {{ p.requested }} · มา {{ p.arrived }}</span>
@@ -774,7 +774,7 @@
                           )
                     ]">
                   <td class="p-1.5 text-left whitespace-nowrap border-r border-slate-200">
-                    <span class="font-mono font-bold">{{ day.dateString.slice(8) }}/{{ day.dateString.slice(5, 7) }}</span>
+                    <span class="font-mono font-bold">{{ formatDisplayDate(day.dateString) }}</span>
                     <span class="ml-1 px-1 py-0.5 rounded text-[10px]" :class="isWeekend(day.date) ? 'bg-amber-100 text-amber-800 font-bold' : 'text-slate-500'">{{ day.dayName }}</span>
                     <span v-if="day.isHoliday" class="ml-1 text-[9px] bg-purple-600 text-white font-bold px-1 py-0.2 rounded">PH</span>
                     <span v-if="selectedSpareDate === day.dateString" class="ml-1 text-[10px] text-amber-800">👉</span>
@@ -842,7 +842,7 @@
               <tbody class="divide-y divide-slate-100">
                 <tr v-for="(rec, idx) in currentCycleLeaves" :key="rec.id" class="hover:bg-slate-50">
                   <td class="p-2.5 text-center text-slate-500">{{ idx + 1 }}</td>
-                  <td class="p-2.5 font-mono font-bold">{{ rec.date }}</td>
+                  <td class="p-2.5 font-mono font-bold">{{ formatDisplayDate(rec.date) }}</td>
                   <td class="p-2.5 text-center font-bold" :class="rec.shift === 'D' ? 'text-amber-600' : 'text-indigo-600'">{{ rec.shift === 'D' ? 'เช้า (D)' : 'ดึก (N)' }}</td>
                   <td class="p-2.5 font-mono text-slate-600">{{ rec.guardCode || '-' }}</td>
                   <td class="p-2.5 font-semibold text-slate-900">{{ rec.guardName }}</td>
@@ -900,7 +900,7 @@
               <tbody class="divide-y divide-slate-100">
                 <tr v-for="(rec, idx) in currentCycleSpares" :key="rec.id" class="hover:bg-slate-50">
                   <td class="p-2.5 text-center text-slate-500">{{ idx + 1 }}</td>
-                  <td class="p-2.5 min-w-[110px] whitespace-nowrap font-mono font-bold">{{ rec.date }}</td>
+                  <td class="p-2.5 min-w-[110px] whitespace-nowrap font-mono font-bold">{{ formatDisplayDate(rec.date) }}</td>
                   <td class="p-2.5 text-center font-bold" :class="rec.shift === 'D' ? 'text-amber-600' : 'text-indigo-600'">{{ rec.shift === 'D' ? 'เช้า (D)' : 'ดึก (N)' }}</td>
                   <td class="p-2.5 text-center text-[10px] font-semibold whitespace-nowrap"
                       :title="'สัปดาห์ ' + getSpareWeeklyGddlStats(rec).weekStart + ' ถึง ' + getSpareWeeklyGddlStats(rec).weekEnd"
@@ -987,7 +987,7 @@
             <h1 class="text-lg font-bold">CONTINENTAL TYRES (THAILAND) CO., LTD.</h1>
             <h2 class="text-sm font-semibold mt-0.5">ตารางเวรปฏิบัติงาน รปภ. (ตารางเวรรวม)</h2>
             <p class="text-xs text-slate-600 mt-1">
-              ช่วงวันที่: <b>{{ schedStartDate }}</b> ถึง <b>{{ schedEndDate }}</b> (รวม {{ schedPrint.days.length }} วัน) | มาตรฐาน GDDL 5/2
+              ช่วงวันที่: <b>{{ formatDisplayDate(schedStartDate) }}</b> ถึง <b>{{ formatDisplayDate(schedEndDate) }}</b> (รวม {{ schedPrint.days.length }} วัน) | มาตรฐาน GDDL 5/2
             </p>
             <p class="text-[10px] text-slate-500 mt-0.5">D = กะเช้า · N = กะดึก · H = วันหยุด · R = ลดจุด (ไม่นับเป็นวันทำงาน/วันหยุดปกติ) · PH = นักขัตฤกษ์ · L = ลา</p>
           </div>
@@ -1113,7 +1113,7 @@
                 <tr v-if="schedLeaveInRange.length === 0"><td :colspan="isAdmin || isSupervisor ? 9 : 8" class="p-2 text-center text-slate-400 border border-slate-300">ไม่มีรายการแจ้งลาในช่วงนี้</td></tr>
                 <tr v-for="(r, i) in schedLeaveInRange" :key="r.id">
                   <td class="p-1 border border-slate-300 text-center">{{ i + 1 }}</td>
-                  <td class="p-1 border border-slate-300 font-mono">{{ r.date }}</td>
+                  <td class="p-1 border border-slate-300 font-mono">{{ formatDisplayDate(r.date) }}</td>
                   <td class="p-1 border border-slate-300 text-center font-bold">{{ r.shift }}</td>
                   <td class="p-1 border border-slate-300 font-mono">{{ r.guardCode || '-' }}</td>
                   <td class="p-1 border border-slate-300 font-semibold">{{ r.guardName }}</td>
@@ -1149,7 +1149,7 @@
                 <tr v-if="schedSpareInRange.length === 0"><td :colspan="isAdmin || isSupervisor ? 9 : 8" class="p-2 text-center text-slate-400 border border-slate-300">ไม่มีรายการสแปร์ที่มาปฏิบัติงานในช่วงนี้</td></tr>
                 <tr v-for="(r, i) in schedSpareInRange" :key="r.id">
                   <td class="p-1 border border-slate-300 text-center">{{ i + 1 }}</td>
-                  <td class="p-1 border border-slate-300 font-mono">{{ r.date }}</td>
+                  <td class="p-1 border border-slate-300 font-mono">{{ formatDisplayDate(r.date) }}</td>
                   <td class="p-1 border border-slate-300 text-center font-bold">{{ r.shift }}</td>
                   <td class="p-1 border border-slate-300">{{ r.positionText || '-' }}</td>
                   <td class="p-1 border border-slate-300 font-mono">{{ r.code || '-' }}</td>
@@ -1182,7 +1182,7 @@
                 <tr v-if="schedReductionsInRange.length === 0"><td colspan="6" class="p-2 text-center text-slate-400 border border-slate-300">ไม่มีรายการลดจุดในช่วงนี้</td></tr>
                 <tr v-for="(r, i) in schedReductionsInRange" :key="r.date + r.shift + r.code">
                   <td class="p-1 border border-slate-300 text-center">{{ i + 1 }}</td>
-                  <td class="p-1 border border-slate-300 font-mono">{{ r.date }}</td>
+                  <td class="p-1 border border-slate-300 font-mono">{{ formatDisplayDate(r.date) }}</td>
                   <td class="p-1 border border-slate-300 text-center font-bold">{{ r.shift === 'D' ? 'เช้า (D)' : 'ดึก (N)' }}</td>
                   <td class="p-1 border border-slate-300 font-mono font-bold text-rose-800">{{ r.code }}</td>
                   <td class="p-1 border border-slate-300">{{ r.position || '-' }}</td>
@@ -1258,7 +1258,7 @@
           </div>
           <div class="space-y-2">
             <div v-for="item in signReviewItems" :key="item.key" class="grid grid-cols-1 md:grid-cols-[1fr_1fr] gap-2 items-center bg-white border border-amber-200 rounded-lg p-2 text-xs">
-              <div><b>{{ item.dateString }}</b> · กะ{{ item.shift }} · <b>{{ item.worker.name }}</b> ({{ item.worker.code }})<br><span class="text-slate-500">ตำแหน่งหลัก: {{ item.worker.position }}</span></div>
+              <div><b>{{ formatDisplayDate(item.dateString) }}</b> · กะ{{ item.shift }} · <b>{{ item.worker.name }}</b> ({{ item.worker.code }})<br><span class="text-slate-500">ตำแหน่งหลัก: {{ item.worker.position }}</span></div>
               <div>
                 <label class="block text-[10px] text-slate-600 mb-0.5">ตำแหน่งที่ให้ปฏิบัติงาน:</label>
                 <select :value="item.selectedNo" @change="setSignReassignment(item.key, $event.target.value)" class="w-full border border-slate-300 rounded px-2 py-1.5 bg-white">
@@ -1282,7 +1282,7 @@
         <div v-if="signLockedAssignments.length" class="no-print bg-emerald-50 border border-emerald-300 rounded-xl p-3 space-y-2">
           <h3 class="text-sm font-bold text-emerald-900">✓ ตำแหน่งที่ยืนยันและล็อกแล้วในช่วงวันที่นี้</h3>
           <div v-for="rec in signLockedAssignments" :key="rec.id" class="flex flex-wrap items-center justify-between gap-2 bg-white border border-emerald-200 rounded-lg px-3 py-2 text-xs">
-            <span><b>{{ rec.date }}</b> · กะ{{ rec.shift }} · <b>{{ rec.fromGuardName }}</b> ({{ rec.fromPositionName }}) → <b>{{ rec.toPositionName }}</b> · {{ rec.dailywork || ('No.' + rec.toPositionNo) }}</span>
+            <span><b>{{ formatDisplayDate(rec.date) }}</b> · กะ{{ rec.shift }} · <b>{{ rec.fromGuardName }}</b> ({{ rec.fromPositionName }}) → <b>{{ rec.toPositionName }}</b> · {{ rec.dailywork || ('No.' + rec.toPositionNo) }}</span>
             <button @click="cancelSignLockedAssignment(rec)" class="font-semibold text-rose-700 underline">ยกเลิกการล็อก</button>
           </div>
         </div>
@@ -1398,7 +1398,7 @@
                   <td class="p-2.5 font-bold" :class="staff.isVacant ? 'text-red-700 italic' : 'text-slate-900'">
                     {{ staff.isVacant ? '[ตำแหน่งว่าง - รอสรรหา/สแปร์]' : staff.name }}
                   </td>
-                  <td class="p-2.5 font-mono text-slate-500">{{ staff.startDate || '-' }}</td>
+                  <td class="p-2.5 font-mono text-slate-500">{{ staff.startDate ? formatDisplayDate(staff.startDate) : '-' }}</td>
                   <td class="p-2.5 text-slate-600">{{ staff.workHoursType }}</td>
                   <td class="p-2.5 text-center">
                     <span class="px-2 py-0.5 rounded text-[11px] font-bold"
@@ -1433,7 +1433,7 @@
               <tbody class="divide-y divide-slate-100">
                 <tr v-if="formerStaff.length === 0"><td colspan="7" class="p-3 text-center text-slate-400">ยังไม่มีประวัติพนักงานพ้นสภาพ</td></tr>
                 <tr v-for="person in formerStaff" :key="person.archiveId" class="hover:bg-slate-50">
-                  <td class="p-2 text-center">{{ person.no }}</td><td class="p-2">{{ person.position }}</td><td class="p-2 font-mono">{{ person.code }}</td><td class="p-2 font-semibold">{{ person.name }}</td><td class="p-2 font-mono">{{ person.startDate || '-' }}</td><td class="p-2 font-mono">{{ person.endDate }}</td><td class="p-2"><span class="px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-bold">พ้นสภาพ</span></td>
+                  <td class="p-2 text-center">{{ person.no }}</td><td class="p-2">{{ person.position }}</td><td class="p-2 font-mono">{{ person.code }}</td><td class="p-2 font-semibold">{{ person.name }}</td><td class="p-2 font-mono">{{ person.startDate ? formatDisplayDate(person.startDate) : '-' }}</td><td class="p-2 font-mono">{{ formatDisplayDate(person.endDate) }}</td><td class="p-2"><span class="px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-bold">พ้นสภาพ</span></td>
                 </tr>
               </tbody>
             </table>
@@ -1701,7 +1701,7 @@
             <h1 class="text-lg font-bold">CONTINENTAL TYRES (THAILAND) CO., LTD.</h1>
             <h2 class="text-sm font-semibold mt-0.5">เอกสารสรุปการปฏิบัติหน้าที่ รปภ. และจำนวนสแปร์แนบการวางบิล</h2>
             <p class="text-xs text-slate-600 mt-1">
-              ช่วงวันที่สรุป: <b>{{ billingStartDate }}</b> ถึง <b>{{ billingEndDate }}</b> (รวม {{ billingDays.length }} วัน) | มาตรฐาน GDDL 5/2
+              ช่วงวันที่สรุป: <b>{{ formatDisplayDate(billingStartDate) }}</b> ถึง <b>{{ formatDisplayDate(billingEndDate) }}</b> (รวม {{ billingDays.length }} วัน) | มาตรฐาน GDDL 5/2
             </p>
           </div>
 
@@ -1769,7 +1769,7 @@
                 </tr>
                 <tr v-for="(sp, idx) in billingSpareDispatches" :key="sp.id">
                   <td class="p-1 border-r border-slate-200 text-center">{{ idx + 1 }}</td>
-                  <td class="p-1 border-r border-slate-200 font-mono">{{ sp.date }}</td>
+                  <td class="p-1 border-r border-slate-200 font-mono">{{ formatDisplayDate(sp.date) }}</td>
                   <td class="p-1 border-r border-slate-200 text-center font-bold">{{ sp.shift }}</td>
                   <td class="p-1 border-r border-slate-200">{{ sp.replaceType }}</td>
                   <td class="p-1 border-r border-slate-200 font-mono">{{ sp.replacementCode || '-' }}</td>
@@ -1860,7 +1860,7 @@
           <div class="divide-y divide-slate-100 border rounded-lg">
             <div v-for="(h, idx) in publicHolidays" :key="idx" class="p-2.5 flex items-center justify-between text-xs hover:bg-slate-50">
               <div class="flex items-center gap-3">
-                <span class="font-mono font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded">{{ h.date }}</span>
+                <span class="font-mono font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded">{{ formatDisplayDate(h.date) }}</span>
                 <span class="font-semibold text-slate-800">{{ h.name }}</span>
               </div>
               <button @click="removeHoliday(idx)" class="text-red-500 hover:text-red-700 font-medium">ลบ</button>
@@ -1957,7 +1957,7 @@
               <tbody class="divide-y divide-slate-100">
                 <tr v-for="(sw, idx) in currentCycleSwaps" :key="sw.id" class="hover:bg-slate-50">
                   <td class="p-2.5 text-center text-slate-500">{{ idx + 1 }}</td>
-                  <td class="p-2.5 font-mono font-bold">{{ sw.date }}</td>
+                  <td class="p-2.5 font-mono font-bold">{{ formatDisplayDate(sw.date) }}</td>
                   <td class="p-2.5 text-center font-bold" :class="sw.shift === 'D' ? 'text-amber-600' : 'text-indigo-600'">
                     {{ sw.shift === 'D' ? 'เช้า (D)' : 'ดึก (N)' }}
                   </td>
@@ -2228,7 +2228,7 @@
                     <td class="p-1.5 border border-slate-200 text-center">{{ pi + 1 }}</td>
                     <td class="p-1.5 border border-slate-200 text-left font-mono">{{ p.code || '-' }}</td>
                     <td class="p-1.5 border border-slate-200 text-left font-semibold text-slate-900"
-                        :title="p.dailyDetails.map(d => d.date + ' กะ' + (d.shift === 'N' ? 'ดึก' : 'เช้า') + (d.isPH ? ' (PH)' : '') + ' · ' + d.position + ' = ' + d.total).join('\n')">{{ p.name }}</td>
+                        :title="p.dailyDetails.map(d => formatDisplayDate(d.date) + ' กะ' + (d.shift === 'N' ? 'ดึก' : 'เช้า') + (d.isPH ? ' (PH)' : '') + ' · ' + d.position + ' = ' + d.total).join('\n')">{{ p.name }}</td>
                     <td class="p-1.5 border border-slate-200 text-center">{{ p.shifts }}</td>
                     <td class="p-1.5 border border-slate-200 text-center">{{ p.normalShifts }} / {{ p.phShifts }}</td>
                     <td class="p-1.5 border border-slate-200 font-mono">{{ fmtMoney(p.totalBase) }}</td>
@@ -2666,7 +2666,7 @@
             <tbody class="divide-y">
               <tr v-for="d in selectedWageGuardDetail.dailyDetails" :key="d.dateString"
                   :class="d.isPHNotWorked ? 'bg-purple-50/70 text-slate-600' : (d.isSwapped ? 'bg-sky-50' : '')">
-                <td class="p-1.5 text-left font-mono">{{ d.dateString }} ({{ d.dayName }})</td>
+                <td class="p-1.5 text-left font-mono">{{ formatDisplayDate(d.dateString) }} ({{ d.dayName }})</td>
                 <td class="p-1.5 text-center font-bold" :class="d.isPHNotWorked ? 'text-purple-700' : ''">{{ d.shift }}</td>
                 <td class="p-1.5 text-left">
                   {{ d.effectivePos }}
