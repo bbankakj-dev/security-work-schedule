@@ -539,6 +539,13 @@ createApp({
       return 0;
     }
 
+    // GDDL counts only actual D/N shifts. PH may be paid, but is not a worked day here.
+    function gddlShiftHours(position, shift) {
+      if (shift === 'D') return getPositionWorkHours(position, 'D').hours;
+      if (shift === 'N') return getPositionWorkHours(position, 'N').hours;
+      return 0; // H, R, PH, L and '-' are not GDDL workdays.
+    }
+
     // =========================================================================
     // 7. PUBLIC HOLIDAYS (Admin Managed)
     // =========================================================================
@@ -1342,14 +1349,14 @@ createApp({
             const person = rowOnDate(row, date);
             if (person && !person.isSpare && String(person.code || '').trim() === String(code).trim()) {
               const index = utcDayNum(d.getFullYear(), d.getMonth(), d.getDate()) - utcDayNum(cycle.startYear, cycle.startMonthNum - 1, 23);
-              hours = shiftHours(person.position, getEffectiveShift(row, index, date));
+              hours = gddlShiftHours(person.position, getEffectiveShift(row, index, date));
               break;
             }
           }
         }
         const monday = new Date(d); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-        const key = fmtDate(monday), aggregate = weeks[key] || (weeks[key] = { days: 0, hours: 0 });
-        if (hours > 0) { aggregate.days++; aggregate.hours += hours; }
+        const key = fmtDate(monday), aggregate = weeks[key] || (weeks[key] = { days: 0, hours: 0, dates: [] });
+        if (hours > 0) { aggregate.days++; aggregate.hours += hours; aggregate.dates.push(date); }
         work.push({ date, hours });
       }
       let run = 0, maxConsecutiveDays = 0;
@@ -4656,7 +4663,7 @@ createApp({
               match = person; shift = getEffectiveShift(row, idx, ds) || '-'; break;
             }
           }
-          const hours = match ? shiftHours(match.position, shift) : 0;
+          const hours = match ? gddlShiftHours(match.position, shift) : 0;
           work.push({ date: ds, hours });
         }
         const weeks = new Map();
@@ -4815,45 +4822,29 @@ createApp({
     }
 
     function scheduleAdminViolations(rows, transferResult = null) {
-      const cycleRowsOverride = { [currentCycle.value.id]: rows };
-      if (transferDrafts.value.length) {
-        const savedStaff = permanentStaff.value, savedFormer = formerStaff.value;
-        const result = transferResult || buildTransferRosterResult();
-        if (!result.ok) return [{ guard: { name: result.error }, stats: { maxWeekDays: 0, maxWeek: 0, maxConsecutiveDays: 0 } }];
-        try {
-          permanentStaff.value = result.staff; formerStaff.value = result.former;
-          const checkDays = getGddlWeekWindowDays(), cycleIds = new Set(checkDays.map(d => cycleIdForDate(d.date)));
-          cycleIds.delete(currentCycle.value.id);
-          for (const id of cycleIds) {
-            const cycle = payrollCycles.value.find(c => c.id === id), ctx = getCycleContext(id);
-            if (!cycle || !ctx) continue;
-            const candidateRows = JSON.parse(JSON.stringify(ctx.rows));
-            applyRosterHistoryToCycle(candidateRows, cycle);
-            cycleRowsOverride[id] = candidateRows;
-          }
-        } finally {
-          permanentStaff.value = savedStaff; formerStaff.value = savedFormer;
-        }
-      }
-      const violations = rows.flatMap(personRowsOf).filter(g => !g.isSpare && !g.isReliefPool)
-        .map(g => ({ guard: g, stats: weeklyHoursStats(g, rows, cycleRowsOverride) }))
-        .filter(x => x.stats.maxWeek > GDDL_MAX_WEEK_HOURS || x.stats.maxWeekDays > GDDL_MAX_WEEK_DAYS || Object.keys(x.stats.consecutiveViolations || {}).length > 0);
-      const byCode = new Map(violations.map(item => [String(item.guard.code || '').trim(), item]));
-      byCode.forEach(item => {
-        item.stats.weekViolations = (item.stats.weeks || [])
-          .filter(week => week.workDays > GDDL_MAX_WEEK_DAYS || week.hours > GDDL_MAX_WEEK_HOURS)
-          .map(week => ({ weekStart: week.weekStart, days: week.workDays, hours: week.hours, dates: week.workDates || [] }));
-      });
-      transferDrafts.value.forEach(move => {
-        const code = String(move.code || '').trim();
+      const result = transferResult || buildTransferRosterResult();
+      if (!result.ok) return [{ guard: { name: result.error }, stats: { maxWeekDays: 0, maxWeek: 0, maxConsecutiveDays: 0 } }];
+      const people = new Map(transferDrafts.value.map(move => [String(move.code || '').trim(), move]));
+      const violations = [];
+      people.forEach((move, code) => {
         if (!code) return;
-        const before = adminEmployeeGddlMetrics(code, false), after = adminEmployeeGddlMetrics(code, true);
-        const exceeds = after.maxWeekDays > GDDL_MAX_WEEK_DAYS || after.maxWeekHours > GDDL_MAX_WEEK_HOURS || after.maxConsecutiveDays >= 7;
-        if (exceeds && adminGddlViolationWorsened(before, after) && !byCode.has(code)) {
-          byCode.set(code, { guard: { code, name: move.name || code }, stats: { maxWeekDays: after.maxWeekDays, maxWeek: after.maxWeekHours, maxConsecutiveDays: after.maxConsecutiveDays } });
+        // Compare the same person's date-by-date roster before and after the
+        // staged transfer. D/N alone count toward GDDL; H/R/PH break work runs.
+        const before = adminEmployeeGddlMetrics(code, false);
+        const after = adminEmployeeGddlMetrics(code, true);
+        const weekViolations = Object.entries(after.weeks || {})
+          .filter(([, week]) => week.days > GDDL_MAX_WEEK_DAYS || week.hours > GDDL_MAX_WEEK_HOURS)
+          .map(([weekStart, week]) => ({ weekStart, days: week.days, hours: week.hours, dates: week.dates || [] }));
+        const consecutiveViolations = (after.sevenDayStarts || []).reduce((out, start) => (out[start] = 1, out), {});
+        const exceeds = weekViolations.length > 0 || after.maxConsecutiveDays >= 7;
+        if (exceeds && adminGddlViolationWorsened(before, after)) {
+          violations.push({ guard: { code, name: move.name || code }, stats: {
+            maxWeekDays: after.maxWeekDays, maxWeek: after.maxWeekHours,
+            maxConsecutiveDays: after.maxConsecutiveDays, weekViolations, consecutiveViolations
+          } });
         }
       });
-      return [...byCode.values()];
+      return violations;
     }
 
     async function saveScheduleEdits() {
@@ -5228,7 +5219,7 @@ createApp({
     function weeklyHoursStats(guard, rowsOverride = null, cycleRowsOverride = null) {
       if (!guard || !guard.shifts) return { total: 0, maxWeek: 0, maxWeekDays: 0, maxConsecutiveDays: 0, consecutiveViolations: {}, weeks: [] };
       const days = currentCycleDays.value;
-      const hrs = guard.shifts.map((_, idx) => shiftHours(guard.position, getEffectiveShift(guard, idx, days[idx]?.dateString)));
+      const hrs = guard.shifts.map((_, idx) => gddlShiftHours(guard.position, getEffectiveShift(guard, idx, days[idx]?.dateString)));
       const total = hrs.reduce((a, b) => a + b, 0);
       const weekStarts = new Map();
       days.forEach(day => {
@@ -5256,7 +5247,7 @@ createApp({
           const row = ctx && findPersonRow(ctx.rows, guard, ds);
           if (!row) continue;
           const idx = utcDayNum(date.getFullYear(), date.getMonth(), date.getDate()) - ctx.startDayNum;
-          if (shiftHours(rowOnDate(row, ds).position || guard.position, getEffectiveShift(row, idx, ds)) > 0) workedDates.add(ds);
+          if (gddlShiftHours(rowOnDate(row, ds).position || guard.position, getEffectiveShift(row, idx, ds)) > 0) workedDates.add(ds);
         }
       }
       const weeks = [...weekStarts.entries()].map(([weekStart, monday]) => {
@@ -5271,7 +5262,7 @@ createApp({
           if (!row) continue;
           const idx = utcDayNum(date.getFullYear(), date.getMonth(), date.getDate()) - ctx.startDayNum;
           const shift = getEffectiveShift(row, idx, dateString);
-          const shiftHour = shiftHours(rowOnDate(row, dateString).position || guard.position, shift);
+          const shiftHour = gddlShiftHours(rowOnDate(row, dateString).position || guard.position, shift);
           hours += shiftHour;
           if (shiftHour > 0) { workDays++; workedDates.add(dateString); workDates.push(dateString); }
         }
