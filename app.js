@@ -1293,6 +1293,7 @@ createApp({
     const adminEditEndDate = ref('2026-12-22');
     const adminEditDraftRows = ref({});
     const adminEditOriginalRows = ref({});
+    const adminEditLastChange = ref(null);
     const adminEditSelectedNameDate = computed(() => selectedDateStr.value && selectedDateStr.value >= adminEditStartDate.value && selectedDateStr.value <= adminEditEndDate.value ? selectedDateStr.value : adminEditStartDate.value);
     const adminEditDays = computed(() => {
       const out = []; let d = parseDate(adminEditStartDate.value), end = parseDate(adminEditEndDate.value);
@@ -1328,12 +1329,14 @@ createApp({
       const row = rows.find(r => Number(r.no) === Number(rowNo));
       if (!row) return;
       const person = rowOnDate(row, dateString);
-      if (person.isSpare || Number(rowNo) === 40) { alert('ตำแหน่งว่าง/แถวสแปร์หมุนเวียนไม่สามารถแก้กะประจำผ่านหน้านี้ได้'); return; }
-      if (getEffectiveShift(row, utcDayNum(parseDate(dateString).getFullYear(), parseDate(dateString).getMonth(), parseDate(dateString).getDate()) - ctx.startDayNum, dateString) === 'R') { alert('วันนี้ถูกลดจุดและแสดงเป็น R แล้ว กรุณายกเลิกการลดจุดก่อน'); return; }
-      if (leaveShiftIndex.value[`${rowNo}|${dateString}`]) { alert('วันที่นี้มีรายการแจ้งลาอยู่ กรุณาแก้ไขหรือยกเลิกรายการลาก่อน'); return; }
+      if (Number(rowNo) === 40) { alert('แถวสแปร์หมุนเวียนไม่ใช่แพทเทิร์นกะประจำ จึงแก้จากหน้านี้ไม่ได้'); return; }
       const idx = utcDayNum(parseDate(dateString).getFullYear(), parseDate(dateString).getMonth(), parseDate(dateString).getDate()) - ctx.startDayNum;
+      if (!person.isSpare && getEffectiveShift(row, idx, dateString) === 'R') { alert('วันนี้ถูกลดจุดและแสดงเป็น R แล้ว กรุณายกเลิกการลดจุดก่อน'); return; }
+      if (!person.isSpare && leaveShiftIndex.value[`${rowNo}|${dateString}`]) { alert('วันที่นี้มีรายการแจ้งลาอยู่ กรุณาแก้ไขหรือยกเลิกรายการลาก่อน'); return; }
       const choices = ['D','N','H','PH','L'];
+      const before = row.shifts[idx] || '-';
       row.shifts[idx] = choices[(choices.indexOf(row.shifts[idx]) + 1) % choices.length];
+      adminEditLastChange.value = { no: rowNo, date: dateString, name: person.name, before, after: row.shifts[idx] };
       adminEditDraftRows.value = { ...adminEditDraftRows.value, [cycleId]: rows };
       scheduleEditDirty.value = true;
     }
@@ -1344,10 +1347,11 @@ createApp({
       const cycle = payrollCycles.value.find(c => c.id === cycleIdForDate(parseDate(dateString)));
       if (!cycle) return '-';
       const idx = utcDayNum(parseDate(dateString).getFullYear(), parseDate(dateString).getMonth(), parseDate(dateString).getDate()) - utcDayNum(cycle.startYear, cycle.startMonthNum - 1, 23);
+      if (effectiveRow.isSpare) return row.shifts[idx] || '-'; // แสดงแพทเทิร์นตำแหน่งว่างให้ Admin วางแผนได้ แต่ไม่คิดเป็นคนมาทำงาน
       return getEffectiveShift(row, idx, dateString) || '-';
     }
     function adminEditColumnTotal(dateString, shift) {
-      return adminEditRowsForDate(dateString).reduce((n, row) => n + (adminEditDisplayShift(row, dateString) === shift ? 1 : 0), 0);
+      return adminEditRowsForDate(dateString).reduce((n, row) => n + (!rowOnDate(row, dateString).isSpare && adminEditDisplayShift(row, dateString) === shift ? 1 : 0), 0);
     }
     function scrollAdminSchedule(direction) {
       const el = document.querySelector('#printableAdminScheduleArea .admin-schedule-scroll');
@@ -4425,6 +4429,7 @@ createApp({
       transferDate.value = today >= first && today <= last ? today : first;
       transferDrafts.value = [];
       scheduleEditDirty.value = false;
+      adminEditLastChange.value = null;
       scheduleEditMode.value = true;
     }
 
@@ -5481,6 +5486,7 @@ createApp({
       adminEditDisplayShift,
       adminEditColumnTotal,
       adminEditShift,
+      adminEditLastChange,
       scrollAdminSchedule,
       beginScheduleEdit,
       saveScheduleEdits,
