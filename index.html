@@ -565,7 +565,7 @@
             <span class="pb-2 text-xs text-slate-500">เลือกได้ไม่เกิน 62 วัน · ถ้าช่วงวันที่ข้ามรอบเงินเดือน ระบบจะแสดงและบันทึกให้ครบทุก รอบที่เกี่ยวข้อง</span>
           </div>
           <div v-if="scheduleEditMode" class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 no-print">
-            โหมดแก้ไขเปิดอยู่ · ค่าเดิมแสดงในช่องกะ คลิกเพื่อวนเปลี่ยน (D → N → H → PH → L) · คลิกหัววันที่หรือชื่อเพื่อเน้นคอลัมน์/แถว · การเปลี่ยนแปลงยังไม่ลงตารางจริงจนกด “ยืนยันและบันทึก”
+            โหมดแก้ไขเปิดอยู่ · ค่าเดิมแสดงในช่องกะ คลิกเพื่อวนเปลี่ยน (D → N → H → PH → L) · คลิกหัววันที่หรือชื่อเพื่อเน้นคอลัมน์/แถว · การแก้วันที่ย้อนหลังจะถามยืนยันก่อน · การเปลี่ยนแปลงยังไม่ลงตารางจริงจนกด “ยืนยันและบันทึก”
             <span v-if="scheduleEditDirty" class="font-bold"> · มีข้อมูลรอบันทึก</span>
           </div>
           <div v-if="scheduleEditMode && adminEditLastChange" class="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900 no-print">
@@ -615,9 +615,9 @@
                 <th v-for="(day, idx) in adminEditDays" :key="'admin-head-'+idx" @click="toggleSelectDate(day.dateString)" :class="selectedDateStr === day.dateString ? '!bg-amber-500 !text-slate-950' : 'bg-slate-900 text-white'" class="sticky top-0 z-30 p-1 min-w-9 text-center cursor-pointer select-none">{{ day.date.getDate() }}<br><span :class="selectedDateStr === day.dateString ? 'text-amber-950' : 'text-slate-300'" class="text-[9px]">{{ day.dayName }}</span></th>
               </tr></thead>
               <tbody>
-                <tr v-for="row in scheduleAdminPreviewRows" :key="'admin-row-'+row.no" class="border-t border-slate-200">
-                  <td @click="toggleSelectGuard(row.id)" class="admin-sticky-1 bg-white p-2 text-center font-bold cursor-pointer">{{ row.no }}</td><td class="admin-sticky-2 bg-white p-2">{{ adminEditPerson(row.no, adminEditSelectedNameDate)?.position || row.position }}</td><td class="admin-sticky-3 bg-white p-2">{{ adminEditPerson(row.no, adminEditSelectedNameDate)?.code || '—' }}</td><td @click="toggleSelectGuard(row.id)" class="admin-sticky-4 bg-white p-2 font-semibold cursor-pointer" :class="selectedGuardId === row.id ? '!bg-amber-200 !text-amber-950' : ''">{{ adminEditPerson(row.no, adminEditSelectedNameDate)?.name || '[ไม่พบข้อมูลตำแหน่ง]' }}</td>
-                  <td v-for="(day, idx) in adminEditDays" :key="'admin-cell-'+row.no+'-'+idx" @click="toggleSelectDate(day.dateString); scheduleEditMode && adminEditShift(row.no,day.dateString)" :title="adminEditPerson(row.no,day.dateString)?.name || 'ตำแหน่งว่าง'" :class="[getShiftStyle(adminEditDisplayShift(row,day.dateString), selectedDateStr === day.dateString), selectedGuardId === row.id ? 'ring-1 ring-inset ring-amber-300' : '', scheduleEditMode ? 'cursor-pointer hover:ring-2 hover:ring-amber-400' : '', selectedGuardId === row.id && selectedDateStr === day.dateString ? '!bg-amber-400 !text-slate-950' : '']" class="p-1 text-center font-bold border-l border-slate-200">{{ adminEditDisplayShift(row,day.dateString) }}</td>
+                <tr v-for="row in adminEditGridRows" :key="'admin-row-'+row.key" class="border-t border-slate-200">
+                  <td @click="toggleSelectGuard(row.id)" class="admin-sticky-1 bg-white p-1 text-center font-bold cursor-pointer">{{ row.no }}</td><td class="admin-sticky-2 bg-white p-1">{{ row.position }}</td><td class="admin-sticky-3 bg-white p-1">{{ row.code || '—' }}</td><td @click="toggleSelectGuard(row.id)" class="admin-sticky-4 bg-white p-1 font-semibold cursor-pointer" :class="selectedGuardId === row.id ? '!bg-amber-200 !text-amber-950' : ''">{{ row.name }}<span class="block text-[9px] text-slate-500 font-normal">{{ row.startDate }} – {{ row.endDate }}</span></td>
+                  <td v-for="(day, idx) in adminEditDays" :key="'admin-cell-'+row.key+'-'+idx" @click="toggleSelectDate(day.dateString); scheduleEditMode && day.dateString >= row.startDate && day.dateString <= row.endDate && adminEditShift(row.no,day.dateString)" :title="row.name + ' · ' + day.dateString" :class="[getShiftStyle(adminEditDisplayShift(row,day.dateString), selectedDateStr === day.dateString), selectedGuardId === row.id ? 'ring-1 ring-inset ring-amber-300' : '', scheduleEditMode && day.dateString >= row.startDate && day.dateString <= row.endDate ? 'cursor-pointer hover:ring-2 hover:ring-amber-400' : '', selectedGuardId === row.id && selectedDateStr === day.dateString ? '!bg-amber-400 !text-slate-950' : '']" class="p-1 text-center font-bold border-l border-slate-200">{{ adminEditDisplayShift(row,day.dateString) }}</td>
                 </tr>
               </tbody>
               <tfoot class="sticky bottom-0 z-20 bg-slate-900 text-white font-bold shadow-lg">
@@ -626,7 +626,7 @@
               </tfoot>
             </table>
           </div>
-          <div class="text-xs text-slate-500">ช่วง {{ adminEditStartDate }} ถึง {{ adminEditEndDate }} · รอบที่เกี่ยวข้อง: {{ adminEditCycleIds.join(', ') }} · ตำแหน่งว่างจะแสดงเป็น “-” และชื่อจะแสดงตามวันที่เลือก · ประวัติการย้ายตำแหน่งที่บันทึกแล้ว {{ positionTransfers.length }} รายการ</div>
+          <div class="text-xs text-slate-500">ช่วง {{ adminEditStartDate }} ถึง {{ adminEditEndDate }} · รอบที่เกี่ยวข้อง: {{ adminEditCycleIds.join(', ') }} · แยกแถวตามผู้ครองตำแหน่งและวันเริ่ม/สิ้นสุด; วันที่อื่นแสดง “-” · ช่วงตำแหน่งว่างแสดงแพทเทิร์นเพื่อแก้ไขได้แต่ไม่นับยอดคน · ประวัติการย้ายตำแหน่งที่บันทึกแล้ว {{ positionTransfers.length }} รายการ</div>
           <div v-if="positionTransferHistory.length" class="rounded-lg border border-slate-200 p-3 no-print">
             <h3 class="font-bold text-slate-800 mb-2">ประวัติการย้ายตำแหน่งล่าสุด</h3>
             <div v-for="record in positionTransferHistory" :key="record.id" class="border-t border-slate-100 py-1.5 text-xs">

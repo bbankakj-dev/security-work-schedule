@@ -1294,6 +1294,7 @@ createApp({
     const adminEditDraftRows = ref({});
     const adminEditOriginalRows = ref({});
     const adminEditLastChange = ref(null);
+    const adminPastEditConfirmed = ref(false);
     const adminEditSelectedNameDate = computed(() => selectedDateStr.value && selectedDateStr.value >= adminEditStartDate.value && selectedDateStr.value <= adminEditEndDate.value ? selectedDateStr.value : adminEditStartDate.value);
     const adminEditDays = computed(() => {
       const out = []; let d = parseDate(adminEditStartDate.value), end = parseDate(adminEditEndDate.value);
@@ -1314,6 +1315,33 @@ createApp({
       const row = adminEditRowForCell(rowNo, dateString);
       return row ? rowOnDate(row, dateString) : null;
     }
+    const adminEditGridRows = computed(() => {
+      const result = [];
+      (scheduleAdminPreviewRows.value || []).forEach(slotRow => {
+        let previous = null;
+        adminEditDays.value.forEach(day => {
+          const person = adminEditPerson(slotRow.no, day.dateString);
+          const vacant = !person || !!person.isSpare;
+          const code = vacant ? '' : String(person.code || '').trim();
+          const name = vacant ? '[ตำแหน่งว่าง - รอสแปร์]' : String(person.name || '');
+          const identity = vacant ? 'VACANT' : `${code}|${name}`;
+          if (previous && previous.identity === identity && previous.endDate < day.dateString) {
+            previous.endDate = day.dateString;
+          } else {
+            previous = {
+              key: `${slotRow.no}|${identity}|${day.dateString}`,
+              id: `${slotRow.no}|${identity}|${day.dateString}`,
+              no: slotRow.no,
+              position: person?.position || slotRow.position,
+              code, name, isSpare: vacant, identity,
+              startDate: day.dateString, endDate: day.dateString
+            };
+            result.push(previous);
+          }
+        });
+      });
+      return result;
+    });
     function adminEditRowsForDate(dateString) {
       const id = cycleIdForDate(parseDate(dateString));
       const rows = adminEditDraftRows.value[id] || getCycleContext(id)?.rows || [];
@@ -1333,6 +1361,11 @@ createApp({
       const idx = utcDayNum(parseDate(dateString).getFullYear(), parseDate(dateString).getMonth(), parseDate(dateString).getDate()) - ctx.startDayNum;
       if (!person.isSpare && getEffectiveShift(row, idx, dateString) === 'R') { alert('วันนี้ถูกลดจุดและแสดงเป็น R แล้ว กรุณายกเลิกการลดจุดก่อน'); return; }
       if (!person.isSpare && leaveShiftIndex.value[`${rowNo}|${dateString}`]) { alert('วันที่นี้มีรายการแจ้งลาอยู่ กรุณาแก้ไขหรือยกเลิกรายการลาก่อน'); return; }
+      const today = fmtDate(new Date());
+      if (dateString < today && !adminPastEditConfirmed.value) {
+        if (!confirm(`วันที่ ${dateString} เป็นวันย้อนหลัง\nยืนยันให้แก้ตารางย้อนหลังหรือไม่? การอนุญาตนี้จะใช้กับการแก้ย้อนหลังครั้งอื่นในโหมดนี้ด้วย`)) return;
+        adminPastEditConfirmed.value = true;
+      }
       const choices = ['D','N','H','PH','L'];
       const before = row.shifts[idx] || '-';
       row.shifts[idx] = choices[(choices.indexOf(row.shifts[idx]) + 1) % choices.length];
@@ -1341,9 +1374,9 @@ createApp({
       scheduleEditDirty.value = true;
     }
     function adminEditDisplayShift(row, dateString) {
+      if (dateString < row.startDate || dateString > row.endDate) return '-';
       row = adminEditRowForCell(row.no, dateString) || row;
       const effectiveRow = rowOnDate(row, dateString);
-      if (effectiveRow.isSpare) return '-';
       const cycle = payrollCycles.value.find(c => c.id === cycleIdForDate(parseDate(dateString)));
       if (!cycle) return '-';
       const idx = utcDayNum(parseDate(dateString).getFullYear(), parseDate(dateString).getMonth(), parseDate(dateString).getDate()) - utcDayNum(cycle.startYear, cycle.startMonthNum - 1, 23);
@@ -3355,11 +3388,10 @@ createApp({
 
     function exportAdminScheduleCsv() {
       if (!isAdmin.value) return;
-      const rows = scheduleAdminPreviewRows.value, days = adminEditDays.value;
-      const lines = [[`ตารางแก้ไข Admin ${adminEditStartDate.value} ถึง ${adminEditEndDate.value}`], ['No.', 'ตำแหน่ง', 'รหัส', 'ชื่อ-สกุล (ตามวันที่เลือก)', ...days.map(d => `${d.date.getDate()}/${d.date.getMonth()+1}`)]];
+      const rows = adminEditGridRows.value, days = adminEditDays.value;
+      const lines = [[`ตารางแก้ไข Admin ${adminEditStartDate.value} ถึง ${adminEditEndDate.value}`], ['No.', 'ตำแหน่ง', 'รหัส', 'ชื่อ-สกุล', ...days.map(d => `${d.date.getDate()}/${d.date.getMonth()+1}`)]];
       rows.forEach(row => {
-        const person = adminEditPerson(row.no, adminEditSelectedNameDate.value);
-        lines.push([row.no, row.position, person?.code || '-', person?.name || '[ไม่พบข้อมูลตำแหน่ง]', ...days.map(d => adminEditDisplayShift(row, d.dateString))]);
+        lines.push([row.no, row.position, row.code || '-', row.name, ...days.map(d => adminEditDisplayShift(row, d.dateString))]);
       });
       const blob = new Blob(['\ufeff' + lines.map(line => line.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
       const url = URL.createObjectURL(blob), a = document.createElement('a');
@@ -4430,6 +4462,7 @@ createApp({
       transferDrafts.value = [];
       scheduleEditDirty.value = false;
       adminEditLastChange.value = null;
+      adminPastEditConfirmed.value = false;
       scheduleEditMode.value = true;
     }
 
@@ -4447,6 +4480,7 @@ createApp({
       scheduleEditOriginal.value = null;
       adminEditDraftRows.value = {};
       adminEditOriginalRows.value = {};
+      adminPastEditConfirmed.value = false;
     }
 
     function changedAdminRowsByCycle() {
@@ -4463,9 +4497,16 @@ createApp({
       Object.entries(changedByCycle).forEach(([id, rows]) => rows.forEach(r => {
         const original = (adminEditOriginalRows.value[id] || []).find(x => Number(x.no) === Number(r.no));
         if (!original) return;
-        const ids = new Set([...(r.segments || []), ...(original.segments || [])].map(s => s.code).filter(Boolean));
-        if (r.code) ids.add(r.code); if (original.code) ids.add(original.code);
-        ids.forEach(code => changedPeople.add(code));
+        const cycle = payrollCycles.value.find(c => c.id === id);
+        if (!cycle) return;
+        const days = getCycleDays(cycle);
+        r.shifts.forEach((shift, idx) => {
+          if (shift === original.shifts[idx] || !days[idx]) return;
+          const date = days[idx].dateString;
+          [rowOnDate(r, date), rowOnDate(original, date)].forEach(person => {
+            if (person && !person.isSpare && person.code) changedPeople.add(person.code);
+          });
+        });
       }));
       if (!changedPeople.size) return [];
       const rangeStart = parseDate(adminEditDays.value[0].dateString), rangeEnd = parseDate(adminEditDays.value.at(-1).dateString);
@@ -5482,6 +5523,7 @@ createApp({
       adminEditDays,
       adminEditCycleIds,
       adminEditSelectedNameDate,
+      adminEditGridRows,
       adminEditPerson,
       adminEditDisplayShift,
       adminEditColumnTotal,
