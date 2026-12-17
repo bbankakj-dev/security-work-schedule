@@ -1277,6 +1277,13 @@ createApp({
     }
 
     const scheduleData = ref([]);
+    const scheduleAdminRowsCache = ref({});
+    const positionTransfers = ref([]);
+    const transferDrafts = ref([]);
+    const transferDate = ref('');
+    const transferDateMin = computed(() => fmtDate(new Date()));
+    const transferFromNo = ref('');
+    const transferToNo = ref('');
     const gddlBoundaryLoaded = ref(!CLOUD_ENABLED);
     const scheduleRowsReady = ref(!CLOUD_ENABLED);
     const scheduleEditMode = ref(false);
@@ -3271,6 +3278,24 @@ createApp({
       window.print();
     }
 
+    function printAdminSchedule() {
+      if (!isAdmin.value) return;
+      document.body.classList.add('print-admin-schedule-mode');
+      window.focus(); window.print();
+      setTimeout(() => document.body.classList.remove('print-admin-schedule-mode'), 1200);
+    }
+
+    function exportAdminScheduleCsv() {
+      if (!isAdmin.value) return;
+      const rows = scheduleAdminPreviewRows.value, days = currentCycleDays.value;
+      const lines = [[`ตารางแก้ไข Admin ${currentCycle.value.label || currentCycle.value.id}`], ['No.', 'ตำแหน่ง', 'รหัส', 'ชื่อ-สกุล', ...days.map(d => `${d.date.getDate()}/${d.date.getMonth()+1}`)]];
+      rows.forEach(row => lines.push([row.no, row.position, row.code || '-', row.name, ...days.map((d, i) => rowOnDate(row, d.dateString).isSpare ? '-' : (getEffectiveShift(row, i, d.dateString) || '-'))]));
+      const blob = new Blob(['\ufeff' + lines.map(line => line.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob), a = document.createElement('a');
+      a.href = url; a.download = `schedule_admin_${currentCycle.value.id}.csv`;
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
     function csvCell(v) {
       let t = v === null || v === undefined ? '' : String(v);
       // กัน Excel ตีความข้อความที่ขึ้นต้นด้วย = + - @ เป็นสูตร (ไม่แตะตัวเลขและเครื่องหมาย '-' เดี่ยวๆ)
@@ -3955,7 +3980,7 @@ createApp({
       const days = currentCycleDays.value;
       const cycleId = currentCycle.value.id;
 
-      return schedulePersons.value
+      const raw = schedulePersons.value
         .filter(g => !g.isReliefPool)
         .map(guard => {
           let normalDays = 0;
@@ -3975,6 +4000,7 @@ createApp({
           const dailyDetails = [];
 
           days.forEach((day, dIdx) => {
+            if (guard.segStart && (day.dateString < guard.segStart || day.dateString > guard.segEnd)) return;
             const s = getEffectiveShift(guard, dIdx, day.dateString);
             const isPH = day.isHoliday || false; // วันนักขัตฤกษ์จริง
 
@@ -4113,6 +4139,35 @@ createApp({
             dailyDetails
           };
         });
+      const grouped = new Map();
+      const sumFields = ['diligenceDays', 'normalDays', 'phDays', 'phDaysWorked', 'phDaysOff', 'workDays', 'offDays', 'reducedDays', 'leaveDays', 'swappedDays', 'totalBase', 'totalOt125', 'totalHolidayBase', 'totalOt250', 'totalPositionPay'];
+      raw.forEach(r => {
+        const key = r.code ? `code:${r.code}` : `name:${String(r.name || '').trim().toLowerCase()}`;
+        let item = grouped.get(key);
+        if (!item) {
+          item = { ...r, key, positionBreakdown: [], dailyDetails: [], _positionMap: new Map() };
+          sumFields.forEach(f => { item[f] = 0; });
+          grouped.set(key, item);
+        }
+        sumFields.forEach(f => { item[f] += Number(r[f] || 0); });
+        r.positionBreakdown.forEach(pos => {
+          const current = item._positionMap.get(pos.label) || { ...pos, days: 0, amount: 0 };
+          current.days += pos.days; current.amount += pos.amount;
+          item._positionMap.set(pos.label, current);
+        });
+        item.dailyDetails.push(...r.dailyDetails);
+        item.isSpare = item.isSpare && r.isSpare;
+      });
+      return [...grouped.values()].map(item => {
+        item.positionBreakdown = [...item._positionMap.values()];
+        if (item.positionBreakdown.length > 1) item.position = item.positionBreakdown.map(x => x.label).join(' / ');
+        item.dailyDetails.sort((a, b) => String(a.dateString).localeCompare(String(b.dateString)));
+        item.eligibleDiligence = !item.isSpare && item.leaveDays === 0 && item.diligenceDays >= Number(cfg.diligenceMinDays || 20);
+        item.diligencePay = item.eligibleDiligence ? item.diligenceDays * Number(cfg.diligencePerDay || 0) : 0;
+        item.totalPay = item.totalBase + item.totalOt125 + item.totalHolidayBase + item.totalOt250 + item.totalPositionPay + item.diligencePay;
+        delete item._positionMap;
+        return item;
+      });
     });
 
     // ค่าแรงสแปร์ที่มาปฏิบัติงานในรอบที่เลือก (คิดต่อกะ ตามตั้งค่า wageConfig.spare)
@@ -4282,6 +4337,11 @@ createApp({
       if (!isAdmin.value || scheduleEditMode.value) return;
       if (!gddlBoundaryLoaded.value || !scheduleRowsReady.value) { loadGddlBoundaryCycles(); alert('⏳ กำลังโหลดตารางเวรของสัปดาห์ที่คาบเกี่ยว กรุณารอสักครู่ก่อนแก้ไข'); return; }
       scheduleEditOriginal.value = JSON.parse(JSON.stringify(scheduleData.value));
+      const today = fmtDate(new Date());
+      const first = currentCycleDays.value[0]?.dateString || '';
+      const last = currentCycleDays.value.at(-1)?.dateString || '';
+      transferDate.value = today >= first && today <= last ? today : first;
+      transferDrafts.value = [];
       scheduleEditDirty.value = false;
       scheduleEditMode.value = true;
     }
@@ -4290,7 +4350,7 @@ createApp({
       if (!scheduleEditOriginal.value) return false;
       const current = JSON.stringify(scheduleData.value.map(r => [r.no, r.shifts]));
       const original = JSON.stringify(scheduleEditOriginal.value.map(r => [r.no, r.shifts]));
-      return current !== original;
+      return current !== original || transferDrafts.value.length > 0;
     }
 
     function resetScheduleEditState() {
@@ -4299,38 +4359,209 @@ createApp({
       scheduleEditOriginal.value = null;
     }
 
-    function commitScheduleEditChanges() {
+    function changedScheduleRows() {
       const originalByNo = new Map((scheduleEditOriginal.value || []).map(r => [Number(r.no), r]));
-      const changedRows = scheduleData.value.filter(r => {
+      return scheduleData.value.filter(r => {
         const original = originalByNo.get(Number(r.no));
         return original && JSON.stringify(r.shifts) !== JSON.stringify(original.shifts);
       });
-      if (changedRows.length) {
-        if (CLOUD_ENABLED) changedRows.forEach(r => saveSchedule(r));
-        else saveSchedule();
-      }
-      resetScheduleEditState();
-      return changedRows.length;
     }
 
-    function saveScheduleEdits() {
+    const transferAssignments = computed(() => {
+      const assignments = new Map();
+      const date = transferDate.value;
+      if (!date) return assignments;
+      scheduleData.value.filter(r => Number(r.no) >= 1 && Number(r.no) <= 39).forEach(r => {
+        const p = rowOnDate(r, date);
+        const seg = (r.segments || []).find(x => date >= x.startDate && date <= x.endDate);
+        assignments.set(Number(r.no), p.isSpare ? null : { code: p.code || '', name: p.name || '', position: p.position || r.position, workHoursType: p.workHoursType || r.workHoursType, startDate: seg?.empStart || r.startDate || '' });
+      });
+      transferDrafts.value.forEach(m => {
+        const person = assignments.get(Number(m.fromNo));
+        assignments.set(Number(m.fromNo), null);
+        assignments.set(Number(m.toNo), person || { code: m.code, name: m.name, position: m.fromPosition, workHoursType: m.workHoursType, startDate: date });
+      });
+      return assignments;
+    });
+    const positionTransferHistory = computed(() => positionTransfers.value.slice()
+      .sort((a, b) => String(b.effectiveDate).localeCompare(String(a.effectiveDate)) || String(b.timestamp || '').localeCompare(String(a.timestamp || '')))
+      .slice(0, 15));
+    const transferSourceOptions = computed(() => permanentStaff.value.filter(s => transferAssignments.value.get(Number(s.no))?.code)
+      .map(s => ({ ...s, assigned: transferAssignments.value.get(Number(s.no)) })));
+    const transferTargetOptions = computed(() => permanentStaff.value.filter(s => !transferAssignments.value.get(Number(s.no))));
+
+    function draftTransferRows() {
+      if (!transferDate.value || !transferDrafts.value.length) return scheduleData.value;
+      const assignments = transferAssignments.value;
+      const end = currentCycleDays.value.at(-1)?.dateString || transferDate.value;
+      const priorDate = parseDate(transferDate.value); priorDate.setDate(priorDate.getDate() - 1);
+      const beforeDate = fmtDate(priorDate);
+      return scheduleData.value.map(row => {
+        const no = Number(row.no);
+        if (!assignments.has(no) || !currentCycleDays.value.some(d => d.dateString >= transferDate.value)) return row;
+        const before = (row.segments || []).flatMap(seg => {
+          if (seg.endDate < transferDate.value) return [seg];
+          return seg.startDate < transferDate.value ? [{ ...seg, endDate: beforeDate }] : [];
+        });
+        const p = assignments.get(no);
+        const after = p
+          ? [{ key: `preview-${no}-${p.code}-${transferDate.value}`, isVacant: false, code: p.code, name: p.name, position: row.position, workHoursType: p.workHoursType || row.workHoursType, empStart: transferDate.value, empEnd: '', startDate: transferDate.value, endDate: end }]
+          : [{ key: `preview-vacant-${no}-${transferDate.value}`, isVacant: true, code: '', name: '[ตำแหน่งว่าง - รอสแปร์]', position: row.position, workHoursType: row.workHoursType, empStart: '', empEnd: '', startDate: transferDate.value, endDate: end }];
+        const segments = [...before, ...after];
+        const latest = segments[segments.length - 1];
+        return { ...row, segments, code: latest.isVacant ? '' : latest.code, name: latest.name, isSpare: segments.every(x => x.isVacant) };
+      });
+    }
+    const scheduleAdminPreviewRows = computed(draftTransferRows);
+
+    function addPositionTransferDraft() {
+      if (!isAdmin.value || !scheduleEditMode.value) return;
+      const fromNo = Number(transferFromNo.value), toNo = Number(transferToNo.value);
+      if (!transferDate.value || !fromNo || !toNo || fromNo === toNo) { alert('กรุณาเลือกวันที่ ตำแหน่งต้นทาง และตำแหน่งปลายทาง'); return; }
+      if (transferDate.value < transferDateMin.value) { alert('วันที่มีผลต้องเป็นวันนี้หรือวันในอนาคต เพื่อป้องกันการแก้ประวัติย้อนหลัง'); return; }
+      const first = currentCycleDays.value[0]?.dateString, last = currentCycleDays.value.at(-1)?.dateString;
+      if (transferDate.value < first || transferDate.value > last) { alert(`วันที่ย้ายต้องอยู่ในรอบที่เลือก (${first} ถึง ${last})`); return; }
+      const person = transferAssignments.value.get(fromNo);
+      if (!person?.code) { alert('ตำแหน่งต้นทางไม่มีผู้ครองตำแหน่งในวันที่เลือก'); return; }
+      if (transferAssignments.value.get(toNo)) { alert('ตำแหน่งปลายทางยังมีผู้ครองตำแหน่ง กรุณาจัดการย้ายออกก่อน'); return; }
+      if (transferDrafts.value.some(m => m.code === person.code)) { alert('รายชื่อนี้ถูกจัดย้ายในร่างแล้ว'); return; }
+      const source = permanentStaff.value.find(x => Number(x.no) === fromNo);
+      const target = permanentStaff.value.find(x => Number(x.no) === toNo);
+      transferDrafts.value.push({ fromNo, toNo, code: person.code, name: person.name, fromPosition: source?.position || person.position, toPosition: target?.position || '', workHoursType: person.workHoursType || '' });
+      transferFromNo.value = ''; transferToNo.value = ''; scheduleEditDirty.value = true;
+    }
+
+    function removePositionTransferDraft(index) {
+      if (!isAdmin.value) return;
+      transferDrafts.value.splice(index, 1);
+      scheduleEditDirty.value = scheduleEditHasChanges() || transferDrafts.value.length > 0;
+    }
+
+    function scheduleAdminViolations(rows) {
+      const cycleRowsOverride = { [currentCycle.value.id]: rows };
+      if (transferDrafts.value.length && transferDate.value) {
+        const savedStaff = permanentStaff.value, savedFormer = formerStaff.value;
+        const assignments = new Map([...transferAssignments.value.entries()].map(([no, p]) => [no, p ? { ...p } : null]));
+        let candidateStaff = savedStaff.map(p => ({ ...p })), candidateFormer = savedFormer.map(p => ({ ...p }));
+        const touched = new Set(transferDrafts.value.flatMap(m => [Number(m.fromNo), Number(m.toNo)]));
+        const end = parseDate(transferDate.value); end.setDate(end.getDate() - 1);
+        for (const no of touched) {
+          const idx = candidateStaff.findIndex(p => Number(p.no) === no), slot = candidateStaff[idx];
+          const original = rowOnDate(scheduleData.value.find(r => Number(r.no) === no), transferDate.value);
+          const incoming = assignments.get(no);
+          if (!slot || !original.isSpare && original.code && (!incoming || incoming.code !== original.code)) {
+            if (!slot) continue;
+            const seg = (scheduleData.value.find(r => Number(r.no) === no)?.segments || []).find(x => transferDate.value >= x.startDate && transferDate.value <= x.endDate);
+            candidateFormer.unshift({ archiveId: `preview-${original.code}-${transferDate.value}-${no}`, no, position: slot.position, code: original.code, name: original.name, startDate: seg?.empStart || slot.startDate || '', endDate: fmtDate(end), workHoursType: original.workHoursType || slot.workHoursType, status: 'TRANSFERRED' });
+          }
+          candidateStaff[idx] = incoming
+            ? { ...slot, code: incoming.code, name: incoming.name, isVacant: false, startDate: incoming.code === original.code ? (slot.startDate || transferDate.value) : transferDate.value }
+            : { ...slot, code: '', name: '', isVacant: true, startDate: '' };
+        }
+        try {
+          permanentStaff.value = candidateStaff; formerStaff.value = candidateFormer;
+          const checkDays = getGddlWeekWindowDays(), cycleIds = new Set(checkDays.map(d => cycleIdForDate(d.date)));
+          cycleIds.delete(currentCycle.value.id);
+          for (const id of cycleIds) {
+            const cycle = payrollCycles.value.find(c => c.id === id), ctx = getCycleContext(id);
+            if (!cycle || !ctx) continue;
+            const candidateRows = JSON.parse(JSON.stringify(ctx.rows));
+            applyRosterHistoryToCycle(candidateRows, cycle);
+            cycleRowsOverride[id] = candidateRows;
+          }
+        } finally {
+          permanentStaff.value = savedStaff; formerStaff.value = savedFormer;
+        }
+      }
+      return rows.flatMap(personRowsOf).filter(g => !g.isSpare && !g.isReliefPool)
+        .map(g => ({ guard: g, stats: weeklyHoursStats(g, rows, cycleRowsOverride) }))
+        .filter(x => x.stats.maxWeek > GDDL_MAX_WEEK_HOURS || x.stats.maxWeekDays > GDDL_MAX_WEEK_DAYS || Object.keys(x.stats.consecutiveViolations || {}).length > 0);
+    }
+
+    async function saveScheduleEdits() {
       if (!isAdmin.value || !scheduleEditMode.value) return;
       if (!gddlBoundaryLoaded.value || !scheduleRowsReady.value) { alert('⏳ กำลังโหลดข้อมูลตารางเวรสำหรับตรวจ GDDL กรุณารอสักครู่'); return; }
-      const violations = schedulePersons.value.filter(g => !g.isSpare && !g.isReliefPool).map(g => ({ guard: g, stats: weeklyHoursStats(g) }))
-        .filter(x => x.stats.maxWeek > GDDL_MAX_WEEK_HOURS || x.stats.maxWeekDays > GDDL_MAX_WEEK_DAYS || Object.keys(x.stats.consecutiveViolations || {}).length > 0);
+      const changedRows = changedScheduleRows();
+      const hasTransfers = transferDrafts.value.length > 0;
+      const violations = scheduleAdminViolations(scheduleAdminPreviewRows.value);
       if (violations.length) {
         alert('⚠️ บันทึกไม่ได้ เพราะมีตารางเกิน GDDL 5/2 หรือทำงานต่อเนื่องครบ 7 วัน:\n' + violations.slice(0, 8).map(x => `${x.guard.name}: ${x.stats.maxWeekDays} วัน / ${x.stats.maxWeek} ชม. / ติดกันสูงสุด ${x.stats.maxConsecutiveDays || 0} วัน`).join('\n'));
         return;
       }
-      if (scheduleEditHasChanges() && !confirm('ยืนยันบันทึกการเปลี่ยนแปลงตารางเวรหรือไม่?')) return;
-      const count = commitScheduleEditChanges();
-      alert(count ? '✅ บันทึกการแก้ไขตารางเวรแล้ว' : 'ไม่มีการเปลี่ยนแปลงตารางเวร');
+      if (!changedRows.length && !hasTransfers) { resetScheduleEditState(); alert('ไม่มีการเปลี่ยนแปลง'); return; }
+      const summary = hasTransfers ? `\n- ย้ายตำแหน่ง ${transferDrafts.value.length} รายการ มีผล ${transferDate.value}` : '';
+      if (!confirm('ยืนยันบันทึกการแก้ไขตารางและย้ายตำแหน่งหรือไม่?' + summary + '\nการบันทึกจะมีผลกับตารางจริงและประวัติพนักงาน')) return;
+
+      let nextStaff = permanentStaff.value.map(p => ({ ...p }));
+      let nextFormer = formerStaff.value.map(p => ({ ...p }));
+      if (hasTransfers) {
+        if (!gddlBoundaryLoaded.value) { alert('ยังโหลดข้อมูล GDDL ไม่ครบ จึงยังบันทึกการย้ายตำแหน่งไม่ได้'); return; }
+        const assignments = new Map();
+        scheduleData.value.filter(r => Number(r.no) >= 1 && Number(r.no) <= 39).forEach(r => {
+          const p = rowOnDate(r, transferDate.value);
+          const seg = (r.segments || []).find(x => transferDate.value >= x.startDate && transferDate.value <= x.endDate);
+          assignments.set(Number(r.no), p.isSpare ? null : { code: p.code || '', name: p.name || '', position: p.position || r.position, workHoursType: p.workHoursType || r.workHoursType, startDate: seg?.empStart || r.startDate || '' });
+        });
+        transferDrafts.value.forEach(m => { const p = assignments.get(Number(m.fromNo)); assignments.set(Number(m.fromNo), null); assignments.set(Number(m.toNo), p); });
+        const touched = new Set(transferDrafts.value.flatMap(m => [Number(m.fromNo), Number(m.toNo)]));
+        const lastDayBefore = parseDate(transferDate.value); lastDayBefore.setDate(lastDayBefore.getDate() - 1);
+        const endDate = fmtDate(lastDayBefore);
+        for (const no of touched) {
+          const idx = nextStaff.findIndex(p => Number(p.no) === no), slot = nextStaff[idx];
+          if (!slot) { alert(`ไม่พบตำแหน่ง No.${no}`); return; }
+          const original = rowOnDate(scheduleData.value.find(r => Number(r.no) === no), transferDate.value);
+          const incoming = assignments.get(no);
+          if (!original.isSpare && original.code && (!incoming || incoming.code !== original.code)) {
+            const moveTo = transferDrafts.value.find(m => Number(m.fromNo) === no)?.toNo || null;
+            nextFormer.unshift({ archiveId: `${original.code}_transfer_${transferDate.value}_${Date.now()}_${no}`, no, position: slot.position, code: original.code, name: original.name, startDate: (scheduleData.value.find(r => Number(r.no) === no)?.segments || []).find(x => transferDate.value >= x.startDate && transferDate.value <= x.endDate)?.empStart || slot.startDate || '', endDate, workHoursType: original.workHoursType || slot.workHoursType, status: 'TRANSFERRED', transferredFromNo: no, transferredToNo: moveTo });
+          }
+          nextStaff[idx] = incoming
+            ? { ...slot, code: incoming.code, name: incoming.name, isVacant: false, startDate: incoming.code === original.code ? (slot.startDate || transferDate.value) : transferDate.value, endDate: '' }
+            : { ...slot, code: '', name: '', isVacant: true, startDate: '', endDate: '' };
+        }
+        const activeCodes = nextStaff.filter(p => !p.isVacant).map(p => p.code).filter(Boolean);
+        if (new Set(activeCodes).size !== activeCodes.length) { alert('พบรหัสซ้ำในผลลัพธ์การย้าย กรุณาตรวจร่างรายการก่อนบันทึก'); return; }
+      }
+      const transferRecord = hasTransfers ? { id: `transfer_${transferDate.value}_${Date.now()}`, effectiveDate: transferDate.value, transfers: transferDrafts.value.map(m => ({ ...m })), createdBy: currentUser.value?.name || currentUser.value?.username || 'Admin', timestamp: new Date().toISOString(), status: 'APPLIED' } : null;
+      try {
+        if (CLOUD_ENABLED) {
+          const batch = fbDb.batch(), cycleId = currentCycle.value.id;
+          changedRows.forEach(r => batch.set(fbDb.collection('scheduleAdminEdits').doc(cycleId).collection('rows').doc(String(r.no)), plain(r)));
+          if (hasTransfers) {
+            batch.set(fbDb.collection('roster').doc('history'), { staff: plain(nextFormer) });
+            batch.set(fbDb.collection('roster').doc('main'), { staff: plain(nextStaff) });
+            batch.set(fbDb.collection('positionTransfers').doc(transferRecord.id), plain(transferRecord));
+          }
+          await batch.commit();
+          if (changedRows.length) scheduleAdminRowsCache.value = { ...scheduleAdminRowsCache.value, [cycleId]: [...(scheduleAdminRowsCache.value[cycleId] || []).filter(r => !changedRows.some(x => Number(x.no) === Number(r.no))), ...changedRows.map(plain)] };
+        } else {
+          if (changedRows.length) localStorage.setItem(`sws_admin_schedule_${currentCycle.value.id}`, JSON.stringify(changedRows));
+          if (hasTransfers) {
+            localStorage.setItem('sws_permanent_staff', JSON.stringify(nextStaff));
+            localStorage.setItem('sws_former_staff', JSON.stringify(nextFormer));
+            const all = [...positionTransfers.value, transferRecord]; localStorage.setItem('sws_position_transfers', JSON.stringify(all)); positionTransfers.value = all;
+          }
+        }
+      } catch (e) {
+        cloudWriteError(e); alert('⚠️ บันทึกไม่สำเร็จ ข้อมูลจริงยังไม่ได้เปลี่ยน กรุณาตรวจสอบสิทธิ์ Firebase Rules'); return;
+      }
+      if (hasTransfers) { permanentStaff.value = nextStaff; formerStaff.value = nextFormer; positionTransfers.value = [...positionTransfers.value, transferRecord]; }
+      if (!CLOUD_ENABLED && changedRows.length) {
+        const merged = scheduleData.value.map(r => changedRows.find(x => Number(x.no) === Number(r.no)) || r);
+        localStorage.setItem(`sws_schedule_v3_${currentCycle.value.id}`, JSON.stringify(merged));
+      }
+      if (hasTransfers) applyRosterHistoryToCycle(scheduleData.value, currentCycle.value);
+      syncRowsWithRoster(scheduleData.value);
+      transferDrafts.value = []; transferFromNo.value = ''; transferToNo.value = '';
+      scheduleEditOriginal.value = null; scheduleEditMode.value = false; scheduleEditDirty.value = false;
+      alert(hasTransfers ? `✅ บันทึกการย้ายตำแหน่ง ${transferRecord.transfers.length} รายการแล้ว มีผลตั้งแต่ ${transferDate.value}` : '✅ บันทึกการแก้ไขตารางเวรแล้ว');
     }
 
     function cancelScheduleEdits() {
       if (!scheduleEditMode.value) return;
-      if (scheduleEditHasChanges() && !confirm('ยกเลิกการแก้ไขและทิ้งการเปลี่ยนแปลงที่ยังไม่บันทึกหรือไม่?')) return;
+      if ((scheduleEditHasChanges() || transferDrafts.value.length) && !confirm('ยกเลิกการแก้ไขและทิ้งการเปลี่ยนแปลงที่ยังไม่บันทึกหรือไม่?')) return;
       if (scheduleEditOriginal.value) scheduleData.value = scheduleEditOriginal.value;
+      transferDrafts.value = []; transferFromNo.value = ''; transferToNo.value = '';
       resetScheduleEditState();
     }
 
@@ -4338,15 +4569,14 @@ createApp({
       if (!scheduleEditMode.value) return true;
       if (!scheduleEditHasChanges()) { resetScheduleEditState(); return true; }
       if (!gddlBoundaryLoaded.value || !scheduleRowsReady.value) { alert('⏳ กำลังโหลดข้อมูลตารางเวรสำหรับตรวจ GDDL กรุณารอสักครู่'); return false; }
-      const violations = schedulePersons.value.filter(g => !g.isSpare && !g.isReliefPool).map(g => ({ guard: g, stats: weeklyHoursStats(g) }))
-        .filter(x => x.stats.maxWeek > GDDL_MAX_WEEK_HOURS || x.stats.maxWeekDays > GDDL_MAX_WEEK_DAYS || Object.keys(x.stats.consecutiveViolations || {}).length > 0);
+      const violations = scheduleAdminViolations(scheduleAdminPreviewRows.value);
       if (violations.length) {
         alert('⚠️ ยังออกจากโหมดแก้ไขไม่ได้ เพราะมีตารางเกิน GDDL 5/2 หรือทำงานต่อเนื่องครบ 7 วัน:\n' + violations.slice(0, 8).map(x => `${x.guard.name}: ${x.stats.maxWeekDays} วัน / ${x.stats.maxWeek} ชม. / ติดกันสูงสุด ${x.stats.maxConsecutiveDays || 0} วัน`).join('\n'));
         return false;
       }
-      if (!confirm('มีการแก้ไขตารางเวรที่ยังไม่บันทึก กดตกลงเพื่อบันทึกก่อนออกจากหน้านี้ หรือกดยกเลิกเพื่ออยู่หน้านี้')) return false;
-      commitScheduleEditChanges();
-      return true;
+      // ให้หน้าบันทึกยืนยันการเปลี่ยนแปลงเพียงจุดเดียว แล้วคงหน้าไว้จนกว่าผู้ใช้เลือกนำทางอีกครั้ง
+      saveScheduleEdits();
+      return false;
     }
 
     function editShift(guard, sIdx) {
@@ -4417,7 +4647,7 @@ createApp({
     }
 
     // คิดสัปดาห์เต็ม จันทร์-อาทิตย์ แม้ช่วงนั้นจะข้ามรอบเงินเดือน
-    function weeklyHoursStats(guard) {
+    function weeklyHoursStats(guard, rowsOverride = null, cycleRowsOverride = null) {
       if (!guard || !guard.shifts) return { total: 0, maxWeek: 0, maxWeekDays: 0, maxConsecutiveDays: 0, consecutiveViolations: {}, weeks: [] };
       const days = currentCycleDays.value;
       const hrs = guard.shifts.map((_, idx) => shiftHours(guard.position, getEffectiveShift(guard, idx, days[idx]?.dateString)));
@@ -4430,7 +4660,11 @@ createApp({
       });
       const workedDates = new Set();
       const ctxCache = {};
-      const ctxFor = id => (id in ctxCache ? ctxCache[id] : (ctxCache[id] = getCycleContext(id)));
+      const ctxFor = id => (id in ctxCache ? ctxCache[id] : (ctxCache[id] = cycleRowsOverride && cycleRowsOverride[id]
+        ? { rows: cycleRowsOverride[id], startDayNum: utcDayNum(payrollCycles.value.find(c => c.id === id).startYear, payrollCycles.value.find(c => c.id === id).startMonthNum - 1, 23) }
+        : (id === currentCycle.value.id && rowsOverride
+          ? { rows: rowsOverride, startDayNum: utcDayNum(currentCycle.value.startYear, currentCycle.value.startMonthNum - 1, 23) }
+          : getCycleContext(id))));
       // สัปดาห์ก่อนสัปดาห์แรกของรอบ: ใช้นับ 'วันต่อเนื่อง' เท่านั้น ไม่นำไปคิดชั่วโมง/วันต่อสัปดาห์ของรอบนี้
       const firstMondayStr = [...weekStarts.keys()].sort()[0];
       if (firstMondayStr) {
@@ -4576,6 +4810,7 @@ createApp({
 
     function selectTab(tab) {
       if (tab !== currentTab.value && !finishScheduleEditBeforeNavigation()) return;
+      if (tab === 'schedule_admin' && !isAdmin.value) { alert('🔒 หน้าแก้ไขตารางเวรสงวนสิทธิ์เฉพาะ Admin'); return; }
       if (tab === 'billing' && !isAdmin.value) {
         alert('🔒 หัวข้อ "สรุปชั่วโมงการปฏิบัติงาน" สงวนสิทธิ์เฉพาะ Admin (Site Manager) เท่านั้น ตามข้อกำหนดข้อ 7');
         return;
@@ -4625,7 +4860,9 @@ createApp({
     //   schedules/{cycleId}/rows/{no}  แถวตารางเวรที่ถูกแก้ไข (แถวที่ไม่เคยแก้ใช้ค่าจากแพทเทิร์น)
     // =========================================================================
     const cloudCycleCache = ref({});
+    const legacyScheduleRowsCache = ref({});
     let unsubRows = null;
+    let unsubAdminRows = null;
     let rowsCycleId = null;
 
     function cloudWriteError(e) {
@@ -4668,6 +4905,16 @@ createApp({
       cloudWrite(commitOps(rows.map(r => batch => batch.set(col.doc(String(r.no)), plain(r)))));
     }
 
+    async function cloudSaveAdminRows(cycleId, rows) {
+      if (!isAdmin.value) throw new Error('Admin only');
+      if (!CLOUD_ENABLED) {
+        localStorage.setItem(`sws_admin_schedule_${cycleId}`, JSON.stringify(rows));
+        return;
+      }
+      const col = fbDb.collection('scheduleAdminEdits').doc(cycleId).collection('rows');
+      await commitOps(rows.map(r => batch => batch.set(col.doc(String(r.no)), plain(r))));
+    }
+
     // แก้แถวของรอบใดก็ได้ในระบบกลาง (ใช้ตอนยกเลิกการลาของรอบที่ไม่ได้เปิดอยู่)
     async function cloudPatchRow(cycleId, no, mutate) {
       const cycle = payrollCycles.value.find(c => c.id === cycleId);
@@ -4684,13 +4931,13 @@ createApp({
     }
 
     // นำแถวที่แก้ไขในระบบกลางมาทับแถวจากแพทเทิร์น; รอบย้อนหลังยึดข้อมูลบุคคลตามประวัติ
-    function overlayRows(base, cloudRows, cycle) {
+    function overlayRows(base, cloudRows, cycle, adminRows = []) {
       const len = getCycleDays(cycle).length;
-      cloudRows.forEach(cr => {
+      [cloudRows, adminRows].forEach(list => list.forEach(cr => {
         if (!cr || !Array.isArray(cr.shifts) || cr.shifts.length !== len) return;
-        const i = base.findIndex(r => r.no === cr.no);
+        const i = base.findIndex(r => Number(r.no) === Number(cr.no));
         if (i !== -1) base[i] = cr;
-      });
+      }));
       if (cycle.id === currentCycle.value.id) syncRowsWithRoster(base);
       else applyRosterHistoryToCycle(base, cycle);
       return base;
@@ -4698,15 +4945,31 @@ createApp({
 
     function subscribeCycleRows(cycle) {
       if (unsubRows) { unsubRows(); unsubRows = null; }
+      if (unsubAdminRows) { unsubAdminRows(); unsubAdminRows = null; }
       rowsCycleId = cycle.id;
-      unsubRows = fbDb.collection('schedules').doc(cycle.id).collection('rows').onSnapshot(snap => {
-        if (rowsCycleId !== cycle.id || snap.metadata.hasPendingWrites) return;
-        scheduleData.value = overlayRows(buildCycleRows(cycle), snap.docs.map(d => d.data()), cycle);
+      const refresh = () => {
+        if (rowsCycleId !== cycle.id) return;
+        const legacy = legacyScheduleRowsCache.value[cycle.id] || [];
+        const adminRows = scheduleAdminRowsCache.value[cycle.id] || [];
+        scheduleData.value = overlayRows(buildCycleRows(cycle), legacy, cycle, adminRows);
         scheduleRowsReady.value = true;
         cloudStatus.value = 'online';
+      };
+      unsubRows = fbDb.collection('schedules').doc(cycle.id).collection('rows').onSnapshot(snap => {
+        if (rowsCycleId !== cycle.id || snap.metadata.hasPendingWrites) return;
+        legacyScheduleRowsCache.value = { ...legacyScheduleRowsCache.value, [cycle.id]: snap.docs.map(d => d.data()) };
+        refresh();
       }, err => {
         console.warn('อ่านตารางเวรจากระบบกลางไม่ได้', err);
         scheduleRowsReady.value = false;
+        cloudStatus.value = 'error';
+      });
+      unsubAdminRows = fbDb.collection('scheduleAdminEdits').doc(cycle.id).collection('rows').onSnapshot(snap => {
+        if (rowsCycleId !== cycle.id || snap.metadata.hasPendingWrites) return;
+        scheduleAdminRowsCache.value = { ...scheduleAdminRowsCache.value, [cycle.id]: snap.docs.map(d => d.data()) };
+        refresh();
+      }, err => {
+        console.warn('อ่านตารางแก้ไข Admin ไม่ได้', err);
         cloudStatus.value = 'error';
       });
     }
@@ -4726,10 +4989,13 @@ createApp({
         const cycle = payrollCycles.value.find(c => c.id === id);
         if (!cycle) { allLoaded = false; continue; }
         try {
-          const snap = await fbDb.collection('schedules').doc(id).collection('rows').get();
+          const [snap, adminSnap] = await Promise.all([
+            fbDb.collection('schedules').doc(id).collection('rows').get(),
+            fbDb.collection('scheduleAdminEdits').doc(id).collection('rows').get()
+          ]);
           cloudCycleCache.value = {
             ...cloudCycleCache.value,
-            [id]: overlayRows(buildCycleRows(cycle), snap.docs.map(d => d.data()), cycle)
+            [id]: overlayRows(buildCycleRows(cycle), snap.docs.map(d => d.data()), cycle, adminSnap.docs.map(d => d.data()))
           };
         } catch (e) {
           console.warn('โหลดตารางรอบ ' + id + ' ไม่ได้', e);
@@ -4840,6 +5106,13 @@ createApp({
       // One-shot fallback: if a live listener never emits its first event,
       // fetch the three datasets directly so the registry cannot wait forever.
       retrySpareRegistryLoads();
+
+      fbDb.collection('positionTransfers').onSnapshot(snap => {
+        if (snap.metadata.hasPendingWrites) return;
+        positionTransfers.value = snap.docs.map(d => d.data())
+          .sort((a, b) => String(a.effectiveDate).localeCompare(String(b.effectiveDate)) || String(a.timestamp || '').localeCompare(String(b.timestamp || '')));
+        cloudStatus.value = 'online';
+      }, onErr('positionTransfers'));
 
       fbDb.collection('positionSwaps').onSnapshot(snap => {
         if (snap.metadata.hasPendingWrites) return;
@@ -4971,6 +5244,7 @@ createApp({
       window.addEventListener('beforeunload', event => {
         if (scheduleEditMode.value && scheduleEditHasChanges()) { event.preventDefault(); event.returnValue = ''; }
       });
+      if (!CLOUD_ENABLED) positionTransfers.value = safeParse('sws_position_transfers', []);
       initUsers();
       initHolidays();
       initDailyReductions();
@@ -4990,7 +5264,7 @@ createApp({
     });
 
     watch(isAdmin, allowed => {
-      if (!allowed && ['schedule_print', 'permanent_roster', 'spare_registry', 'billing', 'wage_summary', 'admin_settings'].includes(currentTab.value)) {
+      if (!allowed && ['schedule_print', 'schedule_admin', 'permanent_roster', 'spare_registry', 'billing', 'wage_summary', 'admin_settings'].includes(currentTab.value)) {
         currentTab.value = 'schedule';
       }
       if (CLOUD_ENABLED) refreshWageSubscription();
@@ -5044,6 +5318,18 @@ createApp({
       beginScheduleEdit,
       saveScheduleEdits,
       cancelScheduleEdits,
+      transferDrafts,
+      transferDate,
+      transferDateMin,
+      transferFromNo,
+      transferToNo,
+      transferSourceOptions,
+      transferTargetOptions,
+      scheduleAdminPreviewRows,
+      positionTransfers,
+      positionTransferHistory,
+      addPositionTransferDraft,
+      removePositionTransferDraft,
       isGuardViewer,
       showLoginModal,
       showRegisterModal,
@@ -5158,6 +5444,8 @@ createApp({
       confirmSignAssignments,
       printSignSheet,
       printSchedule,
+      printAdminSchedule,
+      exportAdminScheduleCsv,
       buildScheduleCsv,
       exportScheduleCsv,
       exportScheduleSectionCsv,

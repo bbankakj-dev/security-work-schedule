@@ -49,6 +49,14 @@
       #printableScheduleArea .overflow-x-auto { overflow: visible !important; }
       #printableScheduleArea table { font-size: 8px; }
       #printableScheduleArea { border: none !important; box-shadow: none !important; padding: 0 !important; }
+      #printableAdminScheduleArea, #printableAdminScheduleArea * { visibility: visible; }
+      #printableAdminScheduleArea { position: absolute; left: 0; top: 0; width: 100%; page: schedulepage; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      #printableAdminScheduleArea .overflow-x-auto { overflow: visible !important; }
+      #printableAdminScheduleArea table { font-size: 7px; }
+      body.print-admin-schedule-mode #app > *:not(main) { display: none !important; }
+      body.print-admin-schedule-mode main { padding: 0 !important; margin: 0 !important; max-width: none !important; }
+      body.print-admin-schedule-mode main > section > *:not(#printableAdminScheduleArea) { display: none !important; }
+      body.print-admin-schedule-mode #printableAdminScheduleArea { position: static !important; }
       #printableSignArea, #printableSignArea * { visibility: visible; }
       #printableSignArea { position: absolute; left: 0; top: 0; width: 100%; page: signpage;
                            -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -219,6 +227,11 @@
             📄 สรุปตารางเวรและสแปร์
             <span v-if="!isAdmin" class="text-[9px] bg-slate-200 text-slate-600 px-1 py-0.2 rounded">เฉพาะ Admin</span>
           </button>
+          <button v-if="isAdmin" @click="selectTab('schedule_admin')"
+                  :class="currentTab === 'schedule_admin' ? 'bg-amber-500 text-slate-950 font-bold shadow-sm' : 'text-slate-600 hover:bg-slate-100'"
+                  class="px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition whitespace-nowrap shrink-0">
+            🛠️ แก้ไขตาราง / ย้ายตำแหน่ง
+          </button>
           <button v-if="isAdmin" @click="selectTab('permanent_roster')" 
                   :class="currentTab === 'permanent_roster' ? 'bg-amber-500 text-slate-950 font-bold shadow-sm' : 'text-slate-600 hover:bg-slate-100'"
                   class="px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition whitespace-nowrap shrink-0">
@@ -297,16 +310,10 @@
 
           <!-- Admin & Sup Actions -->
           <div v-if="isAdmin || isSupervisor" class="flex flex-wrap items-center gap-2">
-            <button v-if="isAdmin && !scheduleEditMode" @click="beginScheduleEdit" class="bg-slate-800 hover:bg-slate-700 text-white font-bold px-3 py-1.5 rounded-lg text-xs shadow-sm flex items-center gap-1 transition">
-              ✏️ เปิดโหมดแก้ไขเวร
+            <button v-if="isAdmin" @click="selectTab('schedule_admin')" class="bg-slate-800 hover:bg-slate-700 text-white font-bold px-3 py-1.5 rounded-lg text-xs shadow-sm flex items-center gap-1 transition">
+              🛠️ ไปหน้าแก้ไขตาราง / ย้ายตำแหน่ง
             </button>
-            <button v-if="scheduleEditMode" @click="saveScheduleEdits" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-1.5 rounded-lg text-xs shadow-sm flex items-center gap-1 transition">
-              💾 บันทึกการแก้ไข<span v-if="scheduleEditDirty" class="ml-0.5">•</span>
-            </button>
-            <button v-if="scheduleEditMode" @click="cancelScheduleEdits" class="bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition">
-              ยกเลิกการแก้ไข
-            </button>
-            <template v-if="!scheduleEditMode">
+            <template>
               <button @click="openLeaveModal()" class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-3 py-1.5 rounded-lg text-xs shadow-sm flex items-center gap-1 transition">
                 📝 แจ้งคนลา (ขอสแปร์)
               </button>
@@ -324,11 +331,6 @@
               </button>
             </template>
           </div>
-        </div>
-
-        <div v-if="scheduleEditMode" class="bg-amber-50 border border-amber-300 text-amber-950 rounded-xl px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
-          <span><b>✏️ อยู่ในโหมดแก้ไขตารางเวร</b> · คลิกช่องเพื่อเปลี่ยนกะ การเปลี่ยนแปลงยังไม่บันทึกจนกด “บันทึกการแก้ไข” หากเปลี่ยนหน้า ระบบจะถามก่อนบันทึก</span>
-          <span v-if="scheduleEditDirty" class="font-bold text-amber-800">มีรายการที่ยังไม่บันทึก</span>
         </div>
 
         <!-- Interactive Schedule Table with Freeze Header & Left Columns -->
@@ -426,16 +428,16 @@
 
                   <!-- Day Shift Cells -->
                   <td v-for="(shift, sIdx) in guard.shifts" :key="sIdx" 
-                      @click.stop="isAdmin && scheduleEditMode ? editShift(guard, sIdx) : toggleSelectDate(currentCycleDays[sIdx].dateString)"
+                      @click.stop="toggleSelectDate(currentCycleDays[sIdx].dateString)"
                       class="py-0.5 px-0.5 text-center font-bold border-l border-slate-100 transition text-[11px] relative"
                       :class="[
                         getShiftStyle(getEffectiveShift(guard, sIdx, currentCycleDays[sIdx].dateString), selectedDateStr === currentCycleDays[sIdx].dateString),
                         selectedDateStr === currentCycleDays[sIdx].dateString ? 'ring-2 ring-amber-400 z-10' : '',
                         selectedGuardId === guard.id && selectedDateStr === currentCycleDays[sIdx].dateString ? '!bg-amber-400 !text-slate-950 !ring-2 !ring-amber-600 scale-105 z-20' : '',
                         getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString) ? 'ring-1 ring-inset ring-sky-500' : '',
-                        (isAdmin && scheduleEditMode) ? 'cursor-pointer hover:ring-2 hover:ring-amber-400' : 'cursor-pointer'
+                        'cursor-pointer'
                       ]"
-                      :title="(getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString) ? '🔄 สลับจุดไปแทน: ' + getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString).toPositionName + ' · ' : '') + (leaveRecords.some(r => Number(r.guardNo) === Number(guard.no) && r.date === currentCycleDays[sIdx].dateString) ? 'มีรายการแจ้งลา · ' : '') + ((isAdmin && scheduleEditMode) ? 'โหมดแก้ไข: คลิกเพื่อเปลี่ยนกะ (D → N → H → PH → L)' : 'คลิกเพื่อเน้นทั้งคอลัมน์ของวันนี้')">
+                      :title="(getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString) ? '🔄 สลับจุดไปแทน: ' + getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString).toPositionName + ' · ' : '') + (leaveRecords.some(r => Number(r.guardNo) === Number(guard.no) && r.date === currentCycleDays[sIdx].dateString) ? 'มีรายการแจ้งลา · ' : '') + 'คลิกเพื่อเน้นทั้งคอลัมน์ของวันนี้'">
                     {{ getEffectiveShift(guard, sIdx, currentCycleDays[sIdx].dateString) }}
                     <span v-if="getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString)" class="absolute top-0 right-0 w-1.5 h-1.5 rounded-full bg-sky-600"></span>
                   </td>
@@ -509,6 +511,83 @@
           </div>
         </div>
 
+      </section>
+
+      <!-- Admin only: isolated schedule editor and effective-dated position transfer workflow -->
+      <section v-if="currentTab === 'schedule_admin' && isAdmin" class="space-y-3">
+        <div id="printableAdminScheduleArea" class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-3">
+          <div class="flex flex-wrap items-start justify-between gap-3 no-print">
+            <div>
+              <h2 class="text-lg font-bold text-slate-900">แก้ไขตารางเวรและย้ายตำแหน่ง (Admin)</h2>
+              <p class="text-sm text-slate-600">แก้กะและจัดการย้ายตำแหน่งแบบกำหนดวันที่มีผล ตารางตัวอย่างจะแสดงผลก่อนบันทึกจริง</p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button @click="printAdminSchedule" class="px-3 py-2 rounded-lg bg-amber-500 font-bold">พิมพ์</button>
+              <button @click="exportAdminScheduleCsv" class="px-3 py-2 rounded-lg bg-sky-700 text-white font-bold">Export CSV</button>
+              <button v-if="!scheduleEditMode" @click="beginScheduleEdit" class="px-3 py-2 rounded-lg bg-slate-900 text-white font-bold">เปิดโหมดแก้ไข</button>
+              <template v-else>
+                <button @click="saveScheduleEdits" class="px-3 py-2 rounded-lg bg-emerald-700 text-white font-bold">ยืนยันและบันทึก</button>
+                <button @click="cancelScheduleEdits" class="px-3 py-2 rounded-lg border border-slate-300 font-semibold">ยกเลิกการแก้ไข</button>
+              </template>
+            </div>
+          </div>
+          <div v-if="scheduleEditMode" class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 no-print">
+            โหมดแก้ไขเปิดอยู่ · คลิกช่องวันเพื่อปรับกะ (D → N → H → PH → L) · การเปลี่ยนแปลงยังไม่ลงตารางจริงจนกด “ยืนยันและบันทึก”
+            <span v-if="scheduleEditDirty" class="font-bold"> · มีข้อมูลรอบันทึก</span>
+          </div>
+
+          <div class="rounded-xl border border-sky-200 bg-sky-50 p-3 space-y-3 no-print">
+            <h3 class="font-bold text-sky-950">ย้ายตำแหน่งตามวันที่มีผล</h3>
+            <p class="text-xs text-slate-600">ระบุตำแหน่งต้นทางและปลายทาง ระบบเก็บตำแหน่งเดิมถึงวันก่อนหน้า แล้วเริ่มตำแหน่งใหม่ในวันที่กำหนด รองรับการย้ายต่อเป็นทอดและย้ายกลับภายหลัง</p>
+            <div class="grid sm:grid-cols-3 gap-2 items-end">
+              <label class="text-xs font-medium">วันที่มีผล
+                <input type="date" v-model="transferDate" :min="transferDateMin" :disabled="transferDrafts.length > 0" class="mt-1 w-full rounded-lg border border-slate-300 p-2">
+              </label>
+              <label class="text-xs font-medium">ย้ายจากตำแหน่ง
+                <select v-model="transferFromNo" :disabled="!scheduleEditMode" class="mt-1 w-full rounded-lg border border-slate-300 p-2">
+                  <option value="">— เลือกผู้ปฏิบัติงาน —</option>
+                  <option v-for="slot in transferSourceOptions" :key="'from-'+slot.no" :value="slot.no">No.{{ slot.no }} {{ slot.assigned.name }} ({{ slot.assigned.code }}) · {{ slot.position }}</option>
+                </select>
+              </label>
+              <label class="text-xs font-medium">ย้ายไปตำแหน่งว่าง
+                <select v-model="transferToNo" :disabled="!scheduleEditMode" class="mt-1 w-full rounded-lg border border-slate-300 p-2">
+                  <option value="">— เลือกตำแหน่งว่าง —</option>
+                  <option v-for="slot in transferTargetOptions" :key="'to-'+slot.no" :value="slot.no">No.{{ slot.no }} · {{ slot.position }}</option>
+                </select>
+              </label>
+            </div>
+            <button @click="addPositionTransferDraft" :disabled="!scheduleEditMode" class="rounded-lg bg-sky-700 px-3 py-2 text-white font-bold disabled:opacity-50">เพิ่มรายการย้าย</button>
+            <div v-if="transferDrafts.length" class="space-y-1">
+              <div v-for="(move, index) in transferDrafts" :key="move.code+'-'+index" class="flex items-center justify-between rounded-md bg-white border border-sky-200 px-3 py-2 text-sm">
+                <span><b>{{ move.name }}</b> · No.{{ move.fromNo }} {{ move.fromPosition }} → No.{{ move.toNo }} {{ move.toPosition }} · มีผล {{ transferDate }}</span>
+                <button @click="removePositionTransferDraft(index)" class="text-rose-700 underline">เอาออก</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto border border-slate-200 rounded-lg">
+            <table class="schedule-table border-collapse text-xs">
+              <thead class="bg-slate-900 text-white"><tr>
+                <th class="sticky left-0 bg-slate-900 p-2">No.</th><th class="p-2 min-w-32">ตำแหน่ง</th><th class="p-2 min-w-24">รหัส</th><th class="p-2 min-w-36">ชื่อ-สกุล</th>
+                <th v-for="(day, idx) in currentCycleDays" :key="'admin-head-'+idx" class="p-1 min-w-8 text-center">{{ day.date.getDate() }}<br><span class="text-[9px] text-slate-300">{{ day.dayName }}</span></th>
+              </tr></thead>
+              <tbody>
+                <tr v-for="row in scheduleAdminPreviewRows" :key="'admin-row-'+row.no" class="border-t border-slate-200">
+                  <td class="sticky left-0 bg-white p-2 text-center font-bold">{{ row.no }}</td><td class="p-2">{{ row.position }}</td><td class="p-2">{{ row.code || '—' }}</td><td class="p-2 font-semibold">{{ row.name }}</td>
+                  <td v-for="(day, idx) in currentCycleDays" :key="'admin-cell-'+row.no+'-'+idx" @click="scheduleEditMode && editShift(row,idx)" :class="[getShiftStyle(getEffectiveShift(row,idx,day.dateString)), scheduleEditMode ? 'cursor-pointer hover:ring-2 hover:ring-amber-400' : '']" class="p-1 text-center font-bold border-l border-slate-200">{{ getEffectiveShift(row,idx,day.dateString) || '-' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="text-xs text-slate-500">รอบ {{ currentCycle.label || currentCycle.id }} · ประวัติการย้ายตำแหน่งที่บันทึกแล้ว {{ positionTransfers.length }} รายการ</div>
+          <div v-if="positionTransferHistory.length" class="rounded-lg border border-slate-200 p-3 no-print">
+            <h3 class="font-bold text-slate-800 mb-2">ประวัติการย้ายตำแหน่งล่าสุด</h3>
+            <div v-for="record in positionTransferHistory" :key="record.id" class="border-t border-slate-100 py-1.5 text-xs">
+              <b>{{ record.effectiveDate }}</b> · <span v-for="(move, idx) in record.transfers" :key="record.id+'-'+idx">{{ idx ? ' · ' : '' }}{{ move.name }}: No.{{ move.fromNo }} {{ move.fromPosition }} → No.{{ move.toNo }} {{ move.toPosition }}</span>
+              <span class="text-slate-500"> · บันทึกโดย {{ record.createdBy || 'Admin' }}</span>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- ===================================================================== -->
