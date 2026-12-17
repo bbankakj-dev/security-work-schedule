@@ -35,7 +35,7 @@
     .admin-schedule-scroll { display: block; width: 100%; max-height: 72vh; overflow-x: scroll; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-x pan-y; }
     .admin-schedule-scroll::-webkit-scrollbar:horizontal { height: 12px; }
     .admin-schedule-scroll .schedule-table { table-layout: fixed; width: max-content; min-width: 0; }
-    .admin-schedule-scroll thead th { position: sticky; top: 0; z-index: 30; }
+    .admin-schedule-scroll thead th { position: sticky; top: var(--admin-sticky-top, 0px); z-index: 30; }
     .admin-schedule-scroll thead th:not(.admin-sticky-1):not(.admin-sticky-2):not(.admin-sticky-3):not(.admin-sticky-4) { background-color: #0f172a; color: #f8fafc; }
     .admin-schedule-scroll .schedule-table th:not(.admin-sticky-1):not(.admin-sticky-2):not(.admin-sticky-3):not(.admin-sticky-4),
     .admin-schedule-scroll .schedule-table tbody td:not(.admin-sticky-1):not(.admin-sticky-2):not(.admin-sticky-3):not(.admin-sticky-4),
@@ -45,7 +45,8 @@
     .admin-sticky-2 { left: 38px; min-width: 125px; width: 125px; max-width: 125px; z-index: 22; white-space: normal; }
     .admin-sticky-3 { left: 163px; min-width: 96px; width: 96px; max-width: 96px; z-index: 22; }
     .admin-sticky-4 { left: 259px; min-width: 190px; width: 190px; max-width: 190px; z-index: 22; white-space: normal; box-shadow: 3px 0 6px -1px rgba(0,0,0,.16); }
-    .admin-schedule-scroll thead .admin-sticky-1,.admin-schedule-scroll thead .admin-sticky-2,.admin-schedule-scroll thead .admin-sticky-3,.admin-schedule-scroll thead .admin-sticky-4 { z-index: 45; }
+    /* Keep frozen header cells below the global navigation layer (z-40). */
+    .admin-schedule-scroll thead .admin-sticky-1,.admin-schedule-scroll thead .admin-sticky-2,.admin-schedule-scroll thead .admin-sticky-3,.admin-schedule-scroll thead .admin-sticky-4 { z-index: 31; }
     .admin-schedule-scroll tfoot { position: sticky; bottom: 0; z-index: 25; }
     .admin-sticky-foot { position: sticky; left: 0; z-index: 26; box-shadow: 3px 0 6px -1px rgba(0,0,0,.16); }
 
@@ -195,7 +196,7 @@
     </header>
 
     <!-- Main Navigation Bar -->
-    <div class="bg-white border-b border-slate-200 shadow-sm md:sticky md:top-[57px] z-40 no-print">
+    <div id="mainNavigationBar" class="bg-white border-b border-slate-200 shadow-sm md:sticky md:top-[57px] z-40 no-print">
       <div class="max-w-7xl mx-auto px-2 sm:px-4 lg:px-6 flex flex-wrap items-center justify-between gap-2 py-1.5">
         
         <!-- Navigation Tabs (Separated as requested) -->
