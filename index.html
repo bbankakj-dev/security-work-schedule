@@ -25,8 +25,12 @@
 
     /* Sticky columns: freeze only No. + Name (≈164px) so the date columns (23 ... 22) stay scrollable on phones */
     .sticky-col-1 { position: sticky; left: 0; z-index: 20; width: 36px; min-width: 36px; max-width: 36px; }
-    .sticky-col-4 { position: sticky; left: 36px; z-index: 20; width: 128px; min-width: 128px; max-width: 128px;
+    .sticky-col-4 { position: sticky; left: 36px; z-index: 20; width: 174px; min-width: 174px; max-width: 174px;
                     white-space: normal; line-height: 1.25; box-shadow: 3px 0 6px -1px rgba(0, 0, 0, 0.12); }
+    /* Keep the main roster's identity columns compact so more shift days fit on screen. */
+    .table-container .roster-position-column { width: 145px; min-width: 120px; max-width: 145px; white-space: normal; }
+    .table-container .roster-code-column { width: 98px; min-width: 92px; max-width: 98px; white-space: nowrap; }
+    .table-container .roster-name-column { width: 174px; min-width: 174px; max-width: 174px; }
     th.sticky-col-1, th.sticky-col-4 { z-index: 35 !important; }
 
     /* Scrolling table: swipe sideways inside the table, vertical scroll of the page still works */
@@ -368,9 +372,9 @@
                 <tr>
                   <!-- Sticky Left 4 Columns -->
                   <th class="py-1.5 px-2 font-semibold text-center border-b border-slate-700 bg-slate-900 sticky-col-1">No.</th>
-                  <th class="py-1.5 px-2 font-semibold border-b border-slate-700 min-w-[130px] bg-slate-900">ตำแหน่ง (Position)</th>
-                  <th class="py-1.5 px-2 font-semibold border-b border-slate-700 min-w-[90px] bg-slate-900">รหัส Code</th>
-                  <th class="py-1.5 px-2 font-semibold border-b border-slate-700 bg-slate-900 sticky-col-4">ชื่อ - นามสกุล</th>
+                  <th class="roster-position-column py-1.5 px-2 font-semibold border-b border-slate-700 bg-slate-900">ตำแหน่ง (Position)</th>
+                  <th class="roster-code-column py-1.5 px-2 font-semibold border-b border-slate-700 bg-slate-900">รหัส Code</th>
+                  <th class="roster-name-column py-1.5 px-2 font-semibold border-b border-slate-700 bg-slate-900 sticky-col-4">ชื่อ - นามสกุล</th>
                   
                   <!-- Dynamic Day Columns (23rd to 22nd) -->
                   <th v-for="(day, dIdx) in currentCycleDays" :key="dIdx" 
@@ -420,14 +424,14 @@
                   </td>
                   
                   <!-- Sticky Column 2: Position -->
-                  <td class="py-1 px-2 font-medium text-slate-700 whitespace-nowrap transition"
+                  <td class="roster-position-column py-1 px-2 font-medium text-slate-700 transition"
                       :class="selectedGuardId === (guard.key || guard.id) ? '!bg-amber-100 !text-amber-950 font-bold' : 'bg-white group-hover:bg-amber-50'">
                     {{ guard.position }}
                     <span v-if="guard.isSpare" class="ml-1 text-[9px] bg-red-100 text-red-700 px-1 py-0.2 rounded font-bold">รอสแปร์</span>
                   </td>
                   
                   <!-- Sticky Column 3: Code -->
-                  <td class="py-1 px-2 font-mono text-slate-500 text-[11px] whitespace-nowrap transition"
+                  <td class="roster-code-column py-1 px-2 font-mono text-slate-500 text-[11px] transition"
                       :class="selectedGuardId === (guard.key || guard.id) ? '!bg-amber-100 !text-slate-800 font-bold' : 'bg-white group-hover:bg-amber-50'">
                     <template v-if="guard.segments && guard.segments.length > 1">
                       <div v-for="(seg, si) in guard.segments" :key="'c'+si" class="leading-tight">{{ seg.isVacant ? '-' : (seg.code || '-') }}</div>
@@ -436,7 +440,7 @@
                   </td>
                   
                   <!-- Sticky Column 4: Name -->
-                  <td class="py-1 px-2 font-semibold text-slate-900 sticky-col-4 transition"
+                  <td class="roster-name-column py-1 px-2 font-semibold text-slate-900 sticky-col-4 transition"
                       :class="selectedGuardId === (guard.key || guard.id) ? '!bg-amber-200 !text-amber-950 font-black' : 'bg-white group-hover:bg-amber-50'">
                     <template v-if="guard.segments && guard.segments.length > 1">
                       <div v-for="(seg, si) in guard.segments" :key="'n'+si" class="leading-tight text-[11px]">
