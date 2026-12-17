@@ -1459,7 +1459,13 @@ createApp({
       return getEffectiveShift(row, idx, dateString) || '-';
     }
     function adminEditColumnTotal(dateString, shift) {
-      return adminEditRowsForDate(dateString).reduce((n, row) => n + (!rowOnDate(row, dateString).isSpare && adminEditDisplayShift(row, dateString) === shift ? 1 : 0), 0);
+      // Count from the same date-segmented rows shown in the editor. Raw cycle
+      // rows do not carry startDate/endDate, so passing them to
+      // adminEditDisplayShift made every cell look like '-' and totals stayed 0.
+      return adminEditGridRows.value.reduce((total, row) => {
+        if (dateString < row.startDate || dateString > row.endDate || row.isSpare) return total;
+        return total + (adminEditDisplayShift(row, dateString) === shift ? 1 : 0);
+      }, 0);
     }
     function scrollAdminSchedule(direction) {
       const el = document.querySelector('#printableAdminScheduleArea .admin-schedule-scroll');
