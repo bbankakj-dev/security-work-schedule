@@ -573,12 +573,47 @@
             แก้ไขล่าสุด: {{ adminEditLastChange.date }} · No.{{ adminEditLastChange.no }} {{ adminEditLastChange.name }} · กะเดิม <b>{{ adminEditLastChange.before }}</b> → กะใหม่ <b>{{ adminEditLastChange.after }}</b>
           </div>
 
+          <div v-if="!scheduleEditMode" class="rounded-xl border border-violet-200 bg-violet-50 p-3 space-y-2 no-print">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 class="font-bold text-violet-950">ประวัติแก้ไขตารางเวร · รอบ {{ currentCycle.name }}</h3>
+                <p class="text-xs text-violet-900">เก็บรายละเอียดกะเดิม → กะใหม่ · ย้อนคืนได้จากรายการแก้กะล่าสุด โดยคืนเฉพาะช่องที่บันทึกไว้ ไม่แก้ Draft ตารางปกติ · รายการย้ายตำแหน่งมีประวัติแยก</p>
+              </div>
+              <button @click="loadScheduleEditHistory" class="rounded border border-violet-300 bg-white px-3 py-1.5 text-xs font-semibold">โหลดประวัติ</button>
+            </div>
+            <div v-if="scheduleEditHistoryError" class="rounded border border-rose-300 bg-rose-50 p-2 text-sm text-rose-800">{{ scheduleEditHistoryError }}</div>
+            <div v-else-if="!scheduleEditHistory.length" class="text-sm text-slate-600">ยังไม่มีประวัติแก้กะที่บันทึกไว้ในรอบนี้</div>
+            <div v-for="entry in scheduleEditHistory.slice(0,10)" :key="entry.revisionId" class="rounded-lg border border-violet-200 bg-white p-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="text-sm">
+                  <b>{{ entry.action === 'ROLLBACK' ? 'ย้อนคืนรายการแก้ไข' : 'บันทึกแก้ไขตาราง' }}</b>
+                  <span> · {{ entry.summary }}</span>
+                  <span class="block text-xs text-slate-500">{{ formatActionTimestamp(entry.createdAt) }} · {{ entry.createdBy || 'Admin' }}</span>
+                </div>
+                <div v-if="scheduleEditRollbackTarget && scheduleEditRollbackTarget.revisionId === entry.revisionId" class="flex gap-2">
+                  <button @click="beginScheduleEdit" class="rounded bg-sky-700 px-3 py-1.5 text-xs font-bold text-white">แก้ไขต่อจากตารางล่าสุด</button>
+                  <button @click="rollbackLatestScheduleEdit(entry)" class="rounded bg-rose-700 px-3 py-1.5 text-xs font-bold text-white">ย้อนคืนรายการแก้กะนี้</button>
+                </div>
+              </div>
+              <details v-if="entry.details && entry.details.length" class="mt-2 text-xs text-slate-700">
+                <summary class="cursor-pointer font-semibold">ดูรายละเอียด {{ entry.changedCellCount || 0 }} ช่อง</summary>
+                <div class="mt-1 max-h-48 overflow-auto space-y-1">
+                  <div v-for="group in entry.details" :key="entry.revisionId+'-'+group.cycleId+'-'+group.no" class="border-t border-slate-100 pt-1">
+                    <b>รอบ {{ group.cycleId }} · No.{{ group.no }} {{ group.name || group.position }}</b>
+                    <span v-for="cell in group.cells" :key="group.no+'-'+cell.date" class="ml-2 inline-block">{{ cell.date }} {{ cell.name || cell.code || '' }}: {{ cell.before }} → {{ cell.after }}</span>
+                  </div>
+                </div>
+              </details>
+              <div v-if="entry.transferCount" class="mt-1 text-[11px] text-amber-800">รายการนี้มีการย้ายตำแหน่ง {{ entry.transferCount }} รายการด้วย; ปุ่มย้อนคืนนี้ย้อนเฉพาะช่องกะ</div>
+            </div>
+          </div>
+
           <div class="rounded-xl border border-sky-200 bg-sky-50 p-3 space-y-3 no-print">
             <h3 class="font-bold text-sky-950">ย้ายตำแหน่งตามวันที่มีผล</h3>
-            <p class="text-xs text-slate-600">ระบุตำแหน่งต้นทางและปลายทาง ระบบเก็บตำแหน่งเดิมถึงวันก่อนหน้า แล้วเริ่มตำแหน่งใหม่ในวันที่กำหนด รองรับการย้ายต่อเป็นทอดและย้ายกลับภายหลัง</p>
+            <p class="text-xs text-slate-600">เพิ่มรายการย้ายได้หลายรายการและกำหนดวันมีผลแยกกัน ระบบจะเก็บตำแหน่งเดิมถึงวันก่อนย้าย แล้วเริ่มตำแหน่งใหม่ในวันที่กำหนด · เพิ่มตามลำดับวันที่จากน้อยไปมาก (วันเดียวกันเพิ่มได้หลายรายการ)</p>
             <div class="grid sm:grid-cols-3 gap-2 items-end">
               <label class="text-xs font-medium">วันที่มีผล
-                <input type="date" v-model="transferDate" :min="transferDateMin" :disabled="transferDrafts.length > 0" class="mt-1 w-full rounded-lg border border-slate-300 p-2">
+                <input type="date" v-model="transferDate" :min="transferDateMin" :max="adminEditEndDate" class="mt-1 w-full rounded-lg border border-slate-300 p-2">
               </label>
               <label class="text-xs font-medium">ย้ายจากตำแหน่ง
                 <select v-model="transferFromNo" :disabled="!scheduleEditMode" class="mt-1 w-full rounded-lg border border-slate-300 p-2">
@@ -596,7 +631,7 @@
             <button @click="addPositionTransferDraft" :disabled="!scheduleEditMode" class="rounded-lg bg-sky-700 px-3 py-2 text-white font-bold disabled:opacity-50">เพิ่มรายการย้าย</button>
             <div v-if="transferDrafts.length" class="space-y-1">
               <div v-for="(move, index) in transferDrafts" :key="move.code+'-'+index" class="flex items-center justify-between rounded-md bg-white border border-sky-200 px-3 py-2 text-sm">
-                <span><b>{{ move.name }}</b> · No.{{ move.fromNo }} {{ move.fromPosition }} → No.{{ move.toNo }} {{ move.toPosition }} · มีผล {{ transferDate }}</span>
+                <span><b>{{ move.name }}</b> · No.{{ move.fromNo }} {{ move.fromPosition }} → No.{{ move.toNo }} {{ move.toPosition }} · มีผล {{ move.effectiveDate }}</span>
                 <button @click="removePositionTransferDraft(index)" class="text-rose-700 underline">เอาออก</button>
               </div>
             </div>
