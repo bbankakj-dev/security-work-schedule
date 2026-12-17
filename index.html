@@ -32,6 +32,16 @@
     /* Scrolling table: swipe sideways inside the table, vertical scroll of the page still works */
     .table-container { overflow: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
     .schedule-table { width: max-content; min-width: 100%; }
+    .admin-schedule-scroll { max-height: 72vh; overflow: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+    .admin-schedule-scroll thead th { position: sticky; top: 0; z-index: 30; }
+    .admin-sticky-1,.admin-sticky-2,.admin-sticky-3,.admin-sticky-4 { position: sticky; white-space: nowrap; }
+    .admin-sticky-1 { left: 0; min-width: 42px; width: 42px; z-index: 22; }
+    .admin-sticky-2 { left: 42px; min-width: 150px; width: 150px; z-index: 22; }
+    .admin-sticky-3 { left: 192px; min-width: 100px; width: 100px; z-index: 22; }
+    .admin-sticky-4 { left: 292px; min-width: 190px; width: 190px; z-index: 22; white-space: normal; box-shadow: 3px 0 6px -1px rgba(0,0,0,.16); }
+    .admin-schedule-scroll thead .admin-sticky-1,.admin-schedule-scroll thead .admin-sticky-2,.admin-schedule-scroll thead .admin-sticky-3,.admin-schedule-scroll thead .admin-sticky-4 { z-index: 45; }
+    .admin-schedule-scroll tfoot { position: sticky; bottom: 0; z-index: 25; }
+    .admin-sticky-foot { position: sticky; left: 0; z-index: 26; box-shadow: 3px 0 6px -1px rgba(0,0,0,.16); }
 
     @page schedulepage { size: A4 landscape; margin: 8mm; }
     @page signpage { size: A4 portrait; margin: 8mm; }
@@ -52,6 +62,14 @@
       #printableAdminScheduleArea, #printableAdminScheduleArea * { visibility: visible; }
       #printableAdminScheduleArea { position: absolute; left: 0; top: 0; width: 100%; page: schedulepage; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
       #printableAdminScheduleArea .overflow-x-auto { overflow: visible !important; }
+      #printableAdminScheduleArea .admin-schedule-scroll { overflow: visible !important; max-height: none !important; }
+      #printableAdminScheduleArea .admin-schedule-scroll thead th,
+      #printableAdminScheduleArea .admin-schedule-scroll tfoot,
+      #printableAdminScheduleArea .admin-sticky-1,
+      #printableAdminScheduleArea .admin-sticky-2,
+      #printableAdminScheduleArea .admin-sticky-3,
+      #printableAdminScheduleArea .admin-sticky-4,
+      #printableAdminScheduleArea .admin-sticky-foot { position: static !important; }
       #printableAdminScheduleArea table { font-size: 7px; }
       body.print-admin-schedule-mode #app > *:not(main) { display: none !important; }
       body.print-admin-schedule-mode main { padding: 0 !important; margin: 0 !important; max-width: none !important; }
@@ -531,8 +549,17 @@
               </template>
             </div>
           </div>
+          <div class="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 no-print">
+            <label class="text-xs text-slate-600">แก้ไขตั้งแต่วันที่
+              <input type="date" v-model="adminEditStartDate" :disabled="scheduleEditMode" class="mt-1 block rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-900">
+            </label>
+            <label class="text-xs text-slate-600">ถึงวันที่
+              <input type="date" v-model="adminEditEndDate" :disabled="scheduleEditMode" class="mt-1 block rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-900">
+            </label>
+            <span class="pb-2 text-xs text-slate-500">เลือกได้ไม่เกิน 62 วัน · ถ้าช่วงวันที่ข้ามรอบเงินเดือน ระบบจะแสดงและบันทึกให้ครบทุก รอบที่เกี่ยวข้อง</span>
+          </div>
           <div v-if="scheduleEditMode" class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 no-print">
-            โหมดแก้ไขเปิดอยู่ · คลิกช่องวันเพื่อปรับกะ (D → N → H → PH → L) · การเปลี่ยนแปลงยังไม่ลงตารางจริงจนกด “ยืนยันและบันทึก”
+            โหมดแก้ไขเปิดอยู่ · คลิกช่องวันเพื่อปรับกะ (D → N → H → PH → L) · คลิกหัววันที่หรือชื่อเพื่อเน้นคอลัมน์/แถว · การเปลี่ยนแปลงยังไม่ลงตารางจริงจนกด “ยืนยันและบันทึก”
             <span v-if="scheduleEditDirty" class="font-bold"> · มีข้อมูลรอบันทึก</span>
           </div>
 
@@ -565,21 +592,25 @@
             </div>
           </div>
 
-          <div class="overflow-x-auto border border-slate-200 rounded-lg">
+          <div class="admin-schedule-scroll border border-slate-200 rounded-lg">
             <table class="schedule-table border-collapse text-xs">
               <thead class="bg-slate-900 text-white"><tr>
-                <th class="sticky left-0 bg-slate-900 p-2">No.</th><th class="p-2 min-w-32">ตำแหน่ง</th><th class="p-2 min-w-24">รหัส</th><th class="p-2 min-w-36">ชื่อ-สกุล</th>
-                <th v-for="(day, idx) in currentCycleDays" :key="'admin-head-'+idx" class="p-1 min-w-8 text-center">{{ day.date.getDate() }}<br><span class="text-[9px] text-slate-300">{{ day.dayName }}</span></th>
+                <th class="admin-sticky-1 bg-slate-900 p-2">No.</th><th class="admin-sticky-2 bg-slate-900 p-2 min-w-32">ตำแหน่ง</th><th class="admin-sticky-3 bg-slate-900 p-2 min-w-24">รหัส</th><th class="admin-sticky-4 bg-slate-900 p-2 min-w-36">ชื่อ-สกุล</th>
+                <th v-for="(day, idx) in adminEditDays" :key="'admin-head-'+idx" @click="toggleSelectDate(day.dateString)" :class="selectedDateStr === day.dateString ? 'bg-amber-500 text-slate-950' : ''" class="sticky top-0 z-30 p-1 min-w-9 text-center cursor-pointer select-none">{{ day.date.getDate() }}<br><span class="text-[9px] text-slate-300">{{ day.dayName }}</span></th>
               </tr></thead>
               <tbody>
                 <tr v-for="row in scheduleAdminPreviewRows" :key="'admin-row-'+row.no" class="border-t border-slate-200">
-                  <td class="sticky left-0 bg-white p-2 text-center font-bold">{{ row.no }}</td><td class="p-2">{{ row.position }}</td><td class="p-2">{{ row.code || '—' }}</td><td class="p-2 font-semibold">{{ row.name }}</td>
-                  <td v-for="(day, idx) in currentCycleDays" :key="'admin-cell-'+row.no+'-'+idx" @click="scheduleEditMode && editShift(row,idx)" :class="[getShiftStyle(getEffectiveShift(row,idx,day.dateString)), scheduleEditMode ? 'cursor-pointer hover:ring-2 hover:ring-amber-400' : '']" class="p-1 text-center font-bold border-l border-slate-200">{{ getEffectiveShift(row,idx,day.dateString) || '-' }}</td>
+                  <td @click="toggleSelectGuard(row.id)" class="admin-sticky-1 bg-white p-2 text-center font-bold cursor-pointer">{{ row.no }}</td><td class="admin-sticky-2 bg-white p-2">{{ adminEditPerson(row.no, adminEditSelectedNameDate)?.position || row.position }}</td><td class="admin-sticky-3 bg-white p-2">{{ adminEditPerson(row.no, adminEditSelectedNameDate)?.code || '—' }}</td><td @click="toggleSelectGuard(row.id)" class="admin-sticky-4 bg-white p-2 font-semibold cursor-pointer" :class="selectedGuardId === row.id ? '!bg-amber-200 !text-amber-950' : ''">{{ adminEditPerson(row.no, adminEditSelectedNameDate)?.name || '[ไม่พบข้อมูลตำแหน่ง]' }}</td>
+                  <td v-for="(day, idx) in adminEditDays" :key="'admin-cell-'+row.no+'-'+idx" @click="toggleSelectDate(day.dateString); scheduleEditMode && adminEditShift(row.no,day.dateString)" :title="adminEditPerson(row.no,day.dateString)?.name || 'ตำแหน่งว่าง'" :class="[getShiftStyle(adminEditDisplayShift(row,day.dateString), selectedDateStr === day.dateString), selectedGuardId === row.id ? 'ring-1 ring-inset ring-amber-300' : '', scheduleEditMode ? 'cursor-pointer hover:ring-2 hover:ring-amber-400' : '', selectedGuardId === row.id && selectedDateStr === day.dateString ? '!bg-amber-400 !text-slate-950' : '']" class="p-1 text-center font-bold border-l border-slate-200">{{ adminEditDisplayShift(row,day.dateString) }}</td>
                 </tr>
               </tbody>
+              <tfoot class="sticky bottom-0 z-20 bg-slate-900 text-white font-bold shadow-lg">
+                <tr><td colspan="4" class="admin-sticky-foot bg-slate-900 p-2 text-right text-amber-300">☀️ กะเช้า / PH</td><td v-for="(day,idx) in adminEditDays" :key="'admin-total-d-'+idx" @click="toggleSelectDate(day.dateString)" class="border-l border-slate-700 p-1 text-center text-amber-300 cursor-pointer" :class="selectedDateStr === day.dateString ? '!bg-amber-700' : ''">{{ adminEditColumnTotal(day.dateString,'D') + adminEditColumnTotal(day.dateString,'PH') }}</td></tr>
+                <tr><td colspan="4" class="admin-sticky-foot bg-slate-950 p-2 text-right text-indigo-200">🌙 กะดึก</td><td v-for="(day,idx) in adminEditDays" :key="'admin-total-n-'+idx" @click="toggleSelectDate(day.dateString)" class="border-l border-slate-700 p-1 text-center text-indigo-200 cursor-pointer" :class="selectedDateStr === day.dateString ? '!bg-indigo-900' : ''">{{ adminEditColumnTotal(day.dateString,'N') }}</td></tr>
+              </tfoot>
             </table>
           </div>
-          <div class="text-xs text-slate-500">รอบ {{ currentCycle.label || currentCycle.id }} · ประวัติการย้ายตำแหน่งที่บันทึกแล้ว {{ positionTransfers.length }} รายการ</div>
+          <div class="text-xs text-slate-500">ช่วง {{ adminEditStartDate }} ถึง {{ adminEditEndDate }} · รอบที่เกี่ยวข้อง: {{ adminEditCycleIds.join(', ') }} · ตำแหน่งว่างจะแสดงเป็น “-” และชื่อจะแสดงตามวันที่เลือก · ประวัติการย้ายตำแหน่งที่บันทึกแล้ว {{ positionTransfers.length }} รายการ</div>
           <div v-if="positionTransferHistory.length" class="rounded-lg border border-slate-200 p-3 no-print">
             <h3 class="font-bold text-slate-800 mb-2">ประวัติการย้ายตำแหน่งล่าสุด</h3>
             <div v-for="record in positionTransferHistory" :key="record.id" class="border-t border-slate-100 py-1.5 text-xs">
