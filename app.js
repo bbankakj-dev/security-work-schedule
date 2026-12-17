@@ -4651,7 +4651,12 @@ createApp({
       if (!changedPeople.size) return [];
       const rangeStart = parseDate(adminEditDays.value[0].dateString), rangeEnd = parseDate(adminEditDays.value.at(-1).dateString);
       rangeStart.setDate(rangeStart.getDate() - 6); rangeEnd.setDate(rangeEnd.getDate() + 6);
-      const ctxRows = id => adminEditDraftRows.value[id] || getCycleContext(id)?.rows || [];
+      // Validate against the same roster shown in the editor. When a transfer
+      // is staged, using the untransferred draft rows here counts the worker at
+      // their old post (and can count a D/N on a date that is H at the target).
+      const ctxRows = id => transferDrafts.value.length
+        ? draftTransferRowsForCycle(id)
+        : (adminEditDraftRows.value[id] || getCycleContext(id)?.rows || []);
       const violations = [];
       changedPeople.forEach(code => {
         const work = [];
