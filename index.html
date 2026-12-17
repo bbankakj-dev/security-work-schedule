@@ -404,31 +404,31 @@
 
               <!-- Table Body -->
               <tbody class="divide-y divide-slate-100">
-                <tr v-for="(guard, gIdx) in scheduleData" :key="guard.id" 
-                    @click="toggleSelectGuard(guard.id)"
+                <tr v-for="(guard, gIdx) in schedulePersons" :key="guard.key || guard.id" 
+                    @click="toggleSelectGuard(guard.key || guard.id)"
                     class="transition group cursor-pointer"
                     :class="[
-                      selectedGuardId === guard.id 
+                      selectedGuardId === (guard.key || guard.id) 
                         ? '!bg-amber-100 font-medium ring-2 ring-inset ring-amber-500' 
                         : (guard.isSpare ? 'bg-slate-50/70 hover:bg-amber-50/70' : 'hover:bg-amber-50/70')
                     ]">
                   
                   <!-- Sticky Column 1: No. -->
                   <td class="py-1 px-2 text-center text-slate-500 font-medium sticky-col-1 transition"
-                      :class="selectedGuardId === guard.id ? '!bg-amber-200 !text-amber-950 font-black' : 'bg-white group-hover:bg-amber-50'">
+                      :class="selectedGuardId === (guard.key || guard.id) ? '!bg-amber-200 !text-amber-950 font-black' : 'bg-white group-hover:bg-amber-50'">
                     {{ guard.no }}
                   </td>
                   
                   <!-- Sticky Column 2: Position -->
                   <td class="py-1 px-2 font-medium text-slate-700 whitespace-nowrap transition"
-                      :class="selectedGuardId === guard.id ? '!bg-amber-100 !text-amber-950 font-bold' : 'bg-white group-hover:bg-amber-50'">
+                      :class="selectedGuardId === (guard.key || guard.id) ? '!bg-amber-100 !text-amber-950 font-bold' : 'bg-white group-hover:bg-amber-50'">
                     {{ guard.position }}
                     <span v-if="guard.isSpare" class="ml-1 text-[9px] bg-red-100 text-red-700 px-1 py-0.2 rounded font-bold">รอสแปร์</span>
                   </td>
                   
                   <!-- Sticky Column 3: Code -->
                   <td class="py-1 px-2 font-mono text-slate-500 text-[11px] whitespace-nowrap transition"
-                      :class="selectedGuardId === guard.id ? '!bg-amber-100 !text-slate-800 font-bold' : 'bg-white group-hover:bg-amber-50'">
+                      :class="selectedGuardId === (guard.key || guard.id) ? '!bg-amber-100 !text-slate-800 font-bold' : 'bg-white group-hover:bg-amber-50'">
                     <template v-if="guard.segments && guard.segments.length > 1">
                       <div v-for="(seg, si) in guard.segments" :key="'c'+si" class="leading-tight">{{ seg.isVacant ? '-' : (seg.code || '-') }}</div>
                     </template>
@@ -437,7 +437,7 @@
                   
                   <!-- Sticky Column 4: Name -->
                   <td class="py-1 px-2 font-semibold text-slate-900 sticky-col-4 transition"
-                      :class="selectedGuardId === guard.id ? '!bg-amber-200 !text-amber-950 font-black' : 'bg-white group-hover:bg-amber-50'">
+                      :class="selectedGuardId === (guard.key || guard.id) ? '!bg-amber-200 !text-amber-950 font-black' : 'bg-white group-hover:bg-amber-50'">
                     <template v-if="guard.segments && guard.segments.length > 1">
                       <div v-for="(seg, si) in guard.segments" :key="'n'+si" class="leading-tight text-[11px]">
                         {{ seg.name }}
@@ -445,7 +445,7 @@
                       </div>
                     </template>
                     <template v-else>{{ guard.name }}</template>
-                    <span v-if="selectedGuardId === guard.id" class="ml-1 text-[10px] text-amber-800">👉</span>
+                    <span v-if="selectedGuardId === (guard.key || guard.id)" class="ml-1 text-[10px] text-amber-800">👉</span>
                     <span v-if="guard.replacementName" class="block text-[9px] text-amber-700 font-normal" :title="guard.replacementName">
                       ↳ แทน: {{ guard.replacementName }}
                     </span>
@@ -458,27 +458,27 @@
                       :class="[
                         getShiftStyle(getEffectiveShift(guard, sIdx, currentCycleDays[sIdx].dateString), selectedDateStr === currentCycleDays[sIdx].dateString),
                         selectedDateStr === currentCycleDays[sIdx].dateString ? 'ring-2 ring-amber-400 z-10' : '',
-                        selectedGuardId === guard.id && selectedDateStr === currentCycleDays[sIdx].dateString ? '!bg-amber-400 !text-slate-950 !ring-2 !ring-amber-600 scale-105 z-20' : '',
+                        selectedGuardId === (guard.key || guard.id) && selectedDateStr === currentCycleDays[sIdx].dateString ? '!bg-amber-400 !text-slate-950 !ring-2 !ring-amber-600 scale-105 z-20' : '',
                         getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString) ? 'ring-1 ring-inset ring-sky-500' : '',
                         'cursor-pointer'
                       ]"
                       :title="(getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString) ? '🔄 สลับจุดไปแทน: ' + getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString).toPositionName + ' · ' : '') + (leaveRecords.some(r => Number(r.guardNo) === Number(guard.no) && r.date === currentCycleDays[sIdx].dateString) ? 'มีรายการแจ้งลา · ' : '') + 'คลิกเพื่อเน้นทั้งคอลัมน์ของวันนี้'">
-                    {{ getEffectiveShift(guard, sIdx, currentCycleDays[sIdx].dateString) }}
+                    {{ getEffectiveShift(guard, sIdx, currentCycleDays[sIdx].dateString) || '-' }}
                     <span v-if="getGuardSwapOnDate(guard.no, currentCycleDays[sIdx].dateString)" class="absolute top-0 right-0 w-1.5 h-1.5 rounded-full bg-sky-600"></span>
                   </td>
 
                   <!-- Row Summary Columns -->
                   <td class="py-1 px-1.5 text-center font-bold"
-                      :class="selectedGuardId === guard.id ? 'bg-amber-200 text-amber-950 font-black' : 'text-amber-700 bg-amber-50/40'">{{ countShifts(guard, 'D') }}</td>
+                      :class="selectedGuardId === (guard.key || guard.id) ? 'bg-amber-200 text-amber-950 font-black' : 'text-amber-700 bg-amber-50/40'">{{ countShifts(guard, 'D') }}</td>
                   <td class="py-1 px-1.5 text-center font-bold"
-                      :class="selectedGuardId === guard.id ? 'bg-indigo-100 text-indigo-950 font-black' : 'text-indigo-700 bg-indigo-50/40'">{{ countShifts(guard, 'N') }}</td>
+                      :class="selectedGuardId === (guard.key || guard.id) ? 'bg-indigo-100 text-indigo-950 font-black' : 'text-indigo-700 bg-indigo-50/40'">{{ countShifts(guard, 'N') }}</td>
                   <td class="py-1 px-1.5 text-center font-bold"
-                      :class="selectedGuardId === guard.id ? 'bg-amber-100 text-slate-950 font-black' : 'text-slate-800 bg-slate-50'">{{ countShifts(guard, 'D') + countShifts(guard, 'N') + countShifts(guard, 'PH') }}</td>
+                      :class="selectedGuardId === (guard.key || guard.id) ? 'bg-amber-100 text-slate-950 font-black' : 'text-slate-800 bg-slate-50'">{{ countShifts(guard, 'D') + countShifts(guard, 'N') + countShifts(guard, 'PH') }}</td>
                   <td class="py-1 px-1.5 text-center font-bold"
-                      :class="selectedGuardId === guard.id ? 'bg-amber-100 text-slate-700 font-bold' : 'text-slate-500 bg-slate-50'">{{ countShifts(guard, 'H') }}</td>
+                      :class="selectedGuardId === (guard.key || guard.id) ? 'bg-amber-100 text-slate-700 font-bold' : 'text-slate-500 bg-slate-50'">{{ countShifts(guard, 'H') }}</td>
                   <td class="py-1 px-1.5 text-center font-bold text-rose-800 bg-rose-50">{{ countShifts(guard, 'R') }}</td>
                   <td class="py-1 px-1.5 text-center"
-                      :class="selectedGuardId === guard.id ? 'bg-amber-100' : ''">
+                      :class="selectedGuardId === (guard.key || guard.id) ? 'bg-amber-100' : ''">
                     <span v-if="!guard.isSpare && !guard.isReliefPool" class="px-1.5 py-0.5 rounded text-[10px] font-bold"
                           :title="'สูงสุด ' + getScheduleGddlStats(guard).maxWeekDays + ' วัน / ' + getScheduleGddlStats(guard).maxWeek + ' ชม. ต่อสัปดาห์ (เกณฑ์ไม่เกิน ' + gddlMaxWeekDays + ' วัน / ' + gddlMaxWeekHours + ' ชม.)'"
                           :class="!gddlBoundaryLoaded || !scheduleRowsReady ? 'bg-slate-100 text-slate-500' : (checkGDDL(guard) ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800')">
