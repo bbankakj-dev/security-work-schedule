@@ -4,7 +4,7 @@
  * Complete implementation for Continental Tyres Security Schedule
  */
 
-const { createApp, ref, computed, watch, onMounted } = Vue;
+const { createApp, ref, computed, watch, onMounted, onBeforeUnmount } = Vue;
 
 // อ่าน localStorage แบบปลอดภัย: ถ้าข้อมูลเสีย/อ่านไม่ได้ ให้ใช้ค่า fallback แทนที่จะทำให้ทั้งเว็บล่ม
 function safeParse(key, fallback) {
@@ -1293,6 +1293,42 @@ createApp({
     }
 
     const scheduleData = ref([]);
+    const scheduleFullscreenRoot = ref(null);
+    const scheduleFullscreen = ref(false);
+    const scheduleFullscreenFallback = ref(false);
+    const scheduleTableZoom = ref(1);
+    function syncScheduleFullscreen() {
+      const nativeFullscreen = document.fullscreenElement === scheduleFullscreenRoot.value;
+      const fallbackFullscreen = document.body.classList.contains('schedule-fullscreen-fallback');
+      scheduleFullscreen.value = nativeFullscreen || fallbackFullscreen;
+      scheduleFullscreenFallback.value = fallbackFullscreen;
+    }
+    async function toggleScheduleFullscreen() {
+      if (scheduleFullscreen.value) {
+        if (document.fullscreenElement) {
+          try { await document.exitFullscreen(); } catch (_) { /* fallback cleanup below */ }
+        }
+        document.body.classList.remove('schedule-fullscreen-fallback');
+        document.getElementById('app')?.classList.remove('schedule-fullscreen-fallback-active');
+        scheduleFullscreenFallback.value = false;
+        syncScheduleFullscreen();
+        return;
+      }
+      const root = scheduleFullscreenRoot.value;
+      if (root?.requestFullscreen) {
+        try {
+          await root.requestFullscreen();
+          return;
+        } catch (_) { /* Some mobile browsers block element fullscreen; use the fixed overlay. */ }
+      }
+      document.body.classList.add('schedule-fullscreen-fallback');
+      document.getElementById('app')?.classList.add('schedule-fullscreen-fallback-active');
+      scheduleFullscreen.value = true;
+      scheduleFullscreenFallback.value = true;
+    }
+    function zoomScheduleTable(amount) {
+      scheduleTableZoom.value = Math.min(1.5, Math.max(0.7, Math.round((scheduleTableZoom.value + amount) * 10) / 10));
+    }
     const scheduleAdminRowsCache = ref({});
     const scheduleEditHistory = ref([]);
     const scheduleEditHistoryError = ref('');
@@ -5827,6 +5863,7 @@ createApp({
     }
 
     onMounted(() => {
+      document.addEventListener('fullscreenchange', syncScheduleFullscreen);
       let stickyOffsetFrame = 0;
       const scheduleStickyOffsetUpdate = () => {
         if (stickyOffsetFrame) cancelAnimationFrame(stickyOffsetFrame);
@@ -5857,6 +5894,12 @@ createApp({
       if (CLOUD_ENABLED) startCloudListeners();
       // อัปเดตเวลาทุกนาที เพื่อให้สถานะ "รอสแปร์ -> ขาด" เปลี่ยนเองเมื่อหมดกะ
       if (typeof setInterval === 'function') setInterval(() => { nowTick.value = Date.now(); }, 60000);
+    });
+
+    onBeforeUnmount(() => {
+      document.removeEventListener('fullscreenchange', syncScheduleFullscreen);
+      document.body.classList.remove('schedule-fullscreen-fallback');
+      document.getElementById('app')?.classList.remove('schedule-fullscreen-fallback-active');
     });
 
     watch([currentTab, adminEditStartDate, adminEditEndDate], () => {
@@ -6003,6 +6046,12 @@ createApp({
       currentCycle,
       currentCycleDays,
       scheduleData,
+      scheduleFullscreenRoot,
+      scheduleFullscreen,
+      scheduleFullscreenFallback,
+      scheduleTableZoom,
+      toggleScheduleFullscreen,
+      zoomScheduleTable,
       gddlBoundaryLoaded,
       scheduleRowsReady,
       isWeekend,

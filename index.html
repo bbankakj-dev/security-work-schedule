@@ -31,6 +31,13 @@
     .table-container .roster-position-column { width: 145px; min-width: 120px; max-width: 145px; white-space: normal; }
     .table-container .roster-code-column { width: 98px; min-width: 92px; max-width: 98px; white-space: nowrap; }
     .table-container .roster-name-column { width: 174px; min-width: 174px; max-width: 174px; }
+    .schedule-table-toolbar { position: sticky; top: 0; z-index: 45; }
+    .schedule-table-fullscreen:fullscreen,
+    .schedule-table-fullscreen.schedule-fullscreen-fallback { width: 100vw; height: 100vh; height: 100dvh; max-width: none; margin: 0; padding: 8px; border-radius: 0; display: flex; flex-direction: column; overflow: hidden; background: #fff; }
+    .schedule-table-fullscreen:fullscreen .table-container,
+    .schedule-table-fullscreen.schedule-fullscreen-fallback .table-container { flex: 1 1 auto; width: 100%; max-height: none; min-height: 0; }
+    body.schedule-fullscreen-fallback { overflow: hidden; }
+    #app.schedule-fullscreen-fallback-active { overflow: visible !important; }
     th.sticky-col-1, th.sticky-col-4 { z-index: 35 !important; }
 
     /* Scrolling table: swipe sideways inside the table, vertical scroll of the page still works */
@@ -363,9 +370,19 @@
         </div>
 
         <!-- Interactive Schedule Table with Freeze Header & Left Columns -->
-        <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+        <div ref="scheduleFullscreenRoot" class="schedule-table-fullscreen bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden" :class="{ 'schedule-fullscreen-fallback': scheduleFullscreenFallback }">
+          <div class="schedule-table-toolbar bg-slate-50 border-b border-slate-200 px-2 py-1.5 flex flex-wrap items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-slate-600">ตารางเวรรวม · {{ currentCycle.name }}</span>
+            <div class="flex items-center gap-1.5">
+              <button type="button" @click="zoomScheduleTable(-0.1)" :disabled="scheduleTableZoom <= 0.7" class="px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-800 font-bold disabled:opacity-40" aria-label="ซูมออก">−</button>
+              <button type="button" @click="scheduleTableZoom = 1" class="min-w-12 px-1 py-1 text-xs font-semibold text-slate-700" title="Reset zoom">{{ Math.round(scheduleTableZoom * 100) }}%</button>
+              <button type="button" @click="zoomScheduleTable(0.1)" :disabled="scheduleTableZoom >= 1.5" class="px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-800 font-bold disabled:opacity-40" aria-label="ซูมเข้า">+</button>
+              <button v-if="!scheduleFullscreen" type="button" @click="toggleScheduleFullscreen" class="px-3 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold">⛶ เต็มจอ</button>
+              <button v-else type="button" @click="toggleScheduleFullscreen" class="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold">ออกจากเต็มจอ ✕</button>
+            </div>
+          </div>
           <div class="overflow-x-auto table-container relative">
-            <table class="schedule-table text-xs text-left border-collapse">
+            <table class="schedule-table text-xs text-left border-collapse" :style="{ zoom: scheduleTableZoom }">
               
               <!-- Sticky Top Header -->
               <thead class="sticky top-0 bg-slate-900 text-white z-30">
@@ -551,6 +568,7 @@
               <p class="text-sm text-slate-600">แก้กะและจัดการย้ายตำแหน่งแบบกำหนดวันที่มีผล ตารางตัวอย่างจะแสดงผลก่อนบันทึกจริง</p>
             </div>
             <div class="flex flex-wrap gap-2">
+              <button @click="openDailyReductionModal" :disabled="!dailyReductionsReady" class="px-3 py-2 rounded-lg bg-rose-100 hover:bg-rose-200 border border-rose-300 text-rose-900 font-bold disabled:opacity-50" :title="!dailyReductionsReady ? 'กำลังโหลดข้อมูลการลดจุด' : 'ตั้งค่าลดจุด R รายวัน'">⏬ ลดจุด R รายวัน</button>
               <button @click="printAdminSchedule" class="px-3 py-2 rounded-lg bg-amber-500 font-bold">พิมพ์</button>
               <button @click="exportAdminScheduleCsv" class="px-3 py-2 rounded-lg bg-sky-700 text-white font-bold">Export CSV</button>
               <button v-if="!scheduleEditMode" @click="beginScheduleEdit" class="px-3 py-2 rounded-lg bg-slate-900 text-white font-bold">เปิดโหมดแก้ไข</button>
