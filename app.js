@@ -1349,6 +1349,10 @@ createApp({
     function adminEditColumnTotal(dateString, shift) {
       return adminEditRowsForDate(dateString).reduce((n, row) => n + (adminEditDisplayShift(row, dateString) === shift ? 1 : 0), 0);
     }
+    function scrollAdminSchedule(direction) {
+      const el = document.querySelector('#printableAdminScheduleArea .admin-schedule-scroll');
+      if (el) el.scrollBy({ left: Math.sign(Number(direction) || 1) * Math.max(420, Math.floor(el.clientWidth * 0.75)), behavior: 'smooth' });
+    }
 
     // สร้างแถวตารางเวรของรอบหนึ่งจากแพทเทิร์น Master (ไม่บันทึกลง localStorage)
     function buildCycleRows(cycle) {
@@ -5477,6 +5481,7 @@ createApp({
       adminEditDisplayShift,
       adminEditColumnTotal,
       adminEditShift,
+      scrollAdminSchedule,
       beginScheduleEdit,
       saveScheduleEdits,
       cancelScheduleEdits,
