@@ -588,7 +588,7 @@
             <span class="pb-2 text-xs text-slate-500">เลือกได้ไม่เกิน 62 วัน · ถ้าช่วงวันที่ข้ามรอบเงินเดือน ระบบจะแสดงและบันทึกให้ครบทุก รอบที่เกี่ยวข้อง</span>
           </div>
           <div v-if="scheduleEditMode" class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 no-print">
-            โหมดแก้ไขเปิดอยู่ · ค่าเดิมแสดงในช่องกะ คลิกเพื่อวนเปลี่ยน (D → N → H → PH → L) · คลิกหัววันที่หรือชื่อเพื่อเน้นคอลัมน์/แถว · การแก้วันที่ย้อนหลังจะถามยืนยันก่อน · การเปลี่ยนแปลงยังไม่ลงตารางจริงจนกด “ยืนยันและบันทึก”
+            โหมดแก้ไขเปิดอยู่ · คลิกเพื่อวนเปลี่ยน D → N → H · PH และ L มาจากรายการแจ้งคนลา · คลิกหัววันที่หรือชื่อเพื่อเน้นคอลัมน์/แถว · การแก้วันที่ย้อนหลังจะถามยืนยันก่อน · การเปลี่ยนแปลงยังไม่ลงตารางจริงจนกด “ยืนยันและบันทึก”
             <span v-if="scheduleEditDirty" class="font-bold"> · มีข้อมูลรอบันทึก</span>
           </div>
           <div v-if="scheduleEditMode && adminEditLastChange" class="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900 no-print">
@@ -1011,7 +1011,7 @@
             <p class="text-xs text-slate-600 mt-1">
               ช่วงวันที่: <b>{{ formatDisplayDate(schedStartDate) }}</b> ถึง <b>{{ formatDisplayDate(schedEndDate) }}</b> (รวม {{ schedPrint.days.length }} วัน) | มาตรฐาน GDDL 5/2
             </p>
-            <p class="text-[10px] text-slate-500 mt-0.5">D = กะเช้า · N = กะดึก · H = วันหยุด · R = ลดจุด (ไม่นับเป็นวันทำงาน/วันหยุดปกติ) · PH = นักขัตฤกษ์ · L = ลา</p>
+            <p class="text-[10px] text-slate-500 mt-0.5">D = กะเช้า · N = กะดึก · H = วันหยุด · R = ลดจุด · PH = นักขัตฤกษ์ / ลาพักร้อน (ตามรายการลา) · L = ลากิจ / ลาป่วย</p>
           </div>
 
           <div data-schedule-print-section="regular">
@@ -2483,7 +2483,10 @@
             </div>
             <div class="mt-2">
               <label class="text-[10px] text-slate-500 block">เหตุผล:</label>
-              <input type="text" v-model="leaveForm.reason" class="w-full bg-white border rounded p-1 font-medium">
+              <select v-model="leaveForm.reason" class="w-full bg-white border rounded p-1 font-medium">
+                <option v-for="reason in leaveReasons" :key="reason" :value="reason">{{ reason }}</option>
+                <option v-if="leaveForm.reason && !leaveReasons.includes(leaveForm.reason)" :value="leaveForm.reason">{{ leaveForm.reason }}</option>
+              </select>
             </div>
           </div>
         </div>
@@ -2776,6 +2779,6 @@
   <script src="firebase-config.js"></script>
 
   <!-- Application Logic -->
-  <script src="app.js?v=20261211-spare-merge-label"></script>
+  <script src="app.js?v=leave-reason-status"></script>
 </body>
 </html>

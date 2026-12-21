@@ -1481,7 +1481,7 @@ createApp({
         if (!confirm(`วันที่ ${formatDisplayDate(dateString)} เป็นวันย้อนหลัง\nยืนยันให้แก้ตารางย้อนหลังหรือไม่? การอนุญาตนี้จะใช้กับการแก้ย้อนหลังครั้งอื่นในโหมดนี้ด้วย`)) return;
         adminPastEditConfirmed.value = true;
       }
-      const choices = ['D','N','H','PH','L'];
+      const choices = ['D','N','H'];
       const oldValue = row.shifts[idx] ?? null;
       const before = oldValue || '-';
       const beforeMetrics = !person.isSpare ? adminEmployeeGddlMetrics(person.code) : null;
@@ -1682,8 +1682,13 @@ createApp({
       guardCode: '',
       guardName: '',
       date: fmtDate(new Date()),
-      reason: 'ลากิจ / ลาป่วย'
+      reason: 'ลากิจ'
     });
+
+    const leaveReasons = ['ลากิจ', 'ลาป่วย', 'ลาพักร้อน'];
+    function leaveDisplayStatus(reason) {
+      return String(reason || '').trim() === 'ลาพักร้อน' ? 'PH' : 'L';
+    }
 
     function initLeaveRecords() {
       if (CLOUD_ENABLED) {
@@ -1756,7 +1761,7 @@ createApp({
 
     function openLeaveModal(guardNo = null) {
       editingLeaveId.value = null;
-      leaveForm.value.reason = 'ลากิจ / ลาป่วย';
+      leaveForm.value.reason = 'ลากิจ';
       leaveForm.value.date = fmtDate(new Date());
       if (guardNo) {
         const staff = permanentStaff.value.find(s => s.no === guardNo);
@@ -1837,6 +1842,7 @@ createApp({
         alert('⚠️ กรุณาระบุวันที่ลา');
         return;
       }
+      if (!f.reason) { alert('⚠️ กรุณาเลือกเหตุผลการลา'); return; }
       const dateObj = parseDate(f.date);
       const cycleId = cycleIdForDate(dateObj);
       const cycle = payrollCycles.value.find(c => c.id === cycleId);
@@ -1893,7 +1899,7 @@ createApp({
         return;
       }
       const sameLeaveDate = !!editRecord && f.date === editRecord.date;
-      if (prevShift === 'L' && !sameLeaveDate) {
+      if ((prevShift === 'L' || leaveShiftIndex.value[`${f.guardNo}|${f.date}`]) && !sameLeaveDate) {
         alert(`⚠️ วันที่ ${formatDisplayDate(f.date)} มีบันทึกลาของ ${f.guardName} อยู่แล้ว`);
         return;
       }
@@ -1906,12 +1912,12 @@ createApp({
           oldCtx = oldCycleId === cycleId ? { cycle, rows: allRows, row, key: isCurrent ? null : (CLOUD_ENABLED ? null : `sws_schedule_v3_${cycleId}`), ref: cloudRef }
             : await loadScheduleRowForCycle(oldCycleId, editRecord.guardNo);
           const oldDayIdx = oldCtx ? getCycleDays(oldCtx.cycle).findIndex(d => d.dateString === editRecord.date) : -1;
-          if (!oldCtx || !oldCtx.row || oldDayIdx < 0 || getEffectiveShift(oldCtx.row, oldDayIdx, editRecord.date) !== 'L') {
+          if (!oldCtx || !oldCtx.row || oldDayIdx < 0 || !['L', 'PH'].includes(getEffectiveShift(oldCtx.row, oldDayIdx, editRecord.date))) {
             alert('⚠️ ไม่สามารถย้ายรายการลาได้ เพราะสถานะตารางเวรเดิมเปลี่ยนไปแล้ว กรุณาตรวจสอบตารางก่อน');
             return;
           }
           oldCtx.row.shifts[oldDayIdx] = editRecord.originalShift || editRecord.shift;
-          row.shifts[dayIdx] = 'L';
+          row.shifts[dayIdx] = leaveDisplayStatus(f.reason);
           editRecord.date = f.date;
           editRecord.shift = prevShift === 'N' ? 'N' : 'D';
           editRecord.originalShift = prevShift;
@@ -1937,7 +1943,7 @@ createApp({
         return;
       }
 
-      row.shifts[dayIdx] = 'L'; // Set to Leave
+      row.shifts[dayIdx] = leaveDisplayStatus(f.reason);
       const shift = prevShift === 'N' ? 'N' : 'D';
 
       const newRecord = {
@@ -2906,6 +2912,11 @@ createApp({
       });
       return m;
     });
+    const leaveStatusIndex = computed(() => {
+      const index = {};
+      leaveRecords.value.forEach(r => { index[`${r.guardNo}|${r.date}`] = leaveDisplayStatus(r.reason); });
+      return index;
+    });
 
     function leaveShiftOf(row, date, dateString) {
       const hit = leaveShiftIndex.value[`${row.no}|${dateString}`];
@@ -2921,7 +2932,7 @@ createApp({
       if (dateString && ((row.segStart && dateString < row.segStart) || (row.segEnd && dateString > row.segEnd))) return null;
       const eff = rowOnDate(row, dateString);
       if (!eff.isSpare && dateString && ((eff.startDate && dateString < eff.startDate) || (eff.endDate && dateString > eff.endDate))) return null;
-      if (!eff.isSpare && leaveShiftIndex.value[`${row.no}|${dateString}`]) return 'L';
+      if (!eff.isSpare && leaveStatusIndex.value[`${row.no}|${dateString}`]) return leaveStatusIndex.value[`${row.no}|${dateString}`];
       const scheduledShift = row.shifts[dayIdx] ?? null;
       const reducedShift = (scheduledShift === 'D' || scheduledShift === 'PH') ? 'D' : (scheduledShift === 'N' ? 'N' : null);
       if (!ignoreDailyReduction && reducedShift && getReducedPostCodeForStaff(dateString, reducedShift, row.no)) return 'R';
@@ -3972,7 +3983,7 @@ createApp({
         const rowShift = s === 'N' ? 'N' : (s === 'D' || s === 'PH') ? 'D' : (s === 'L' ? leaveShiftOf(r, d, f.date) : null);
 
         // คนที่จะย้ายไปทำแทนจุดอื่นได้: ต้องเป็นคนประจำที่มาเข้าเวรในกะนั้นจริงๆ และยังไม่ถูกย้ายในวัน/กะนั้น
-        if (!r.isSpare && (s === 'D' || s === 'PH' || s === 'N') && rowShift === shiftType && !resolved.movedOut.has(r.no)) {
+        if (!r.isSpare && !leaveShiftIndex.value[`${r.no}|${f.date}`] && (s === 'D' || s === 'PH' || s === 'N') && rowShift === shiftType && !resolved.movedOut.has(r.no)) {
           workingGuards.push({
             no: r.no,
             code: r.code || '',
@@ -4055,7 +4066,7 @@ createApp({
         const s = (toRow.shifts && idx >= 0 && idx < toRow.shifts.length) ? getEffectiveShift(toRow, idx, f.date) : null;
         const rowShift = s === 'N' ? 'N' : (s === 'D' || s === 'PH') ? 'D' : null;
         const resolved = resolveDayShiftSwaps(f.date, f.shift);
-        if (!toRow.isSpare && rowShift === f.shift && !resolved.movedOut.has(toNo)) {
+        if (!toRow.isSpare && !leaveShiftIndex.value[`${toNo}|${f.date}`] && rowShift === f.shift && !resolved.movedOut.has(toNo)) {
           alert(`⚠️ ห้ามวางทับ! จุด No.${toNo} ${toRow.position} มี รปภ.ประจำ "${toRow.name}" ปฏิบัติงานอยู่แล้ว`);
           return;
         }
@@ -4280,7 +4291,9 @@ createApp({
 
           days.forEach((day, dIdx) => {
             if (guard.segStart && (day.dateString < guard.segStart || day.dateString > guard.segEnd)) return;
-            const s = getEffectiveShift(guard, dIdx, day.dateString);
+            // Vacation is displayed as PH, but remains leave for wage calculations.
+            const s = leaveStatusIndex.value[`${guard.no}|${day.dateString}`] === 'PH'
+              ? 'L' : getEffectiveShift(guard, dIdx, day.dateString);
             const isPH = day.isHoliday || false; // วันนักขัตฤกษ์จริง
 
             // กรณีวันนักขัตฤกษ์ที่ไม่ได้มาทำงาน (H / L / R แต่วันนั้นเป็น PH)
@@ -4591,6 +4604,7 @@ createApp({
       const regular = scheduleData.value.reduce((acc, guard) => {
         const ds = currentCycleDays.value[dayIdx]?.dateString;
         if (guard.isSpare || rowOnDate(guard, ds).isSpare) return acc; // ตำแหน่งว่าง / แถว 40 ไม่ใช่คนจริง
+        if (leaveShiftIndex.value[`${guard.no}|${ds}`]) return acc;
         const s = getEffectiveShift(guard, dayIdx, ds);
         return acc + ((s === shiftType || (shiftType === 'D' && s === 'PH')) ? 1 : 0);
       }, 0);
@@ -5205,7 +5219,7 @@ createApp({
         return;
       }
       const current = guard.shifts[sIdx];
-      const choices = ['D', 'N', 'H', 'PH', 'L'];
+      const choices = ['D', 'N', 'H'];
       const currentIdx = choices.indexOf(current);
       const nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % choices.length;
       const statGuard = day
@@ -6143,6 +6157,7 @@ createApp({
       leaveRecords,
       showLeaveModal,
       leaveForm,
+      leaveReasons,
       editingLeaveId,
       openLeaveModal,
       openEditLeaveModal,
