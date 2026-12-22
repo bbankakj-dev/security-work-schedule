@@ -1,0 +1,229 @@
+// Monthly service billing. Contract quantities are independent of roster headcount.
+function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayNumber, groups,
+  codes, board, reductions, loadConfig, saveConfig, dataReady }) {
+  const defaults = [
+    ['siteManager','Site Manager','4900379026',1,41878],
+    ['fireman','Security Fire Man','4900379026',2,41878],
+    ['seniorSup','Senior Supervisor','4900379026',1,31906],
+    ['reception','Reception / Lady','4900379026',2,31078],
+    ['admin','Admin','4900379026',4,29690],
+    ['supervisor','Supervisor','4900379026',2,31906],
+    ['asstSup','Asst. Supervisor','4900379026',2,29690],
+    ['cctv','CCTV','4900379026',3,31906],
+    ['driver','Emergency Guard','4900379026',4,29690],
+    ['guard','Guard','4900379026',10,29690],
+    ['receptionGuard','Reception Guard','4900379026',1,29690],
+    ['mc','Guard (MC)','4900377008',2,29690],
+    ['extraFire','Extra Fire Man','4900379027',1,41878],
+    ['extraGuard','Extra Guard','4900379027',3,29690]
+  ].map(([id,name,po,qty,rate]) => ({id,name,po,qty,rate}));
+  const poNames = {'4900379026':'PLT','4900377008':'MC','4900379027':'Fire Man / Guard'};
+  const lines = ref(defaults.map(x => ({...x})));
+  const mapping = ref({});
+  const confirmed = ref(false);
+  const saved = ref(false);
+  const message = ref('');
+  const loaded = ref(false);
+  const busy = ref(false);
+  const note = ref('');
+  const groupDefault = {admin1:'admin',admin2:'admin',reception:'reception',driver:'driver'};
+  const fallback = (key, code) => {
+    if (code === 'D24') return 'extraFire';
+    return groupDefault[key] || key;
+  };
+  const slots = computed(() => {
+    const map = new Map();
+    days.value.forEach(d => ['D','N'].forEach(shift => groups(d.date, shift).forEach(g => {
+      (codes[shift][g.key] || []).slice(0,g.count).forEach(code => {
+        if (!map.has(code)) map.set(code,{code,shift,group:g.key,label:g.label,defaultId:fallback(g.key,code)});
+      });
+    })));
+    return [...map.values()].sort((a,b) => a.code.localeCompare(b.code));
+  });
+  const slotId = slot => mapping.value[slot.code] || slot.defaultId;
+  const invalidate = () => { confirmed.value = false; saved.value = false; message.value = 'กรุณาบันทึกการตั้งค่าและตรวจการจับคู่จุดกับ PO'; };
+  const markDirty = () => { saved.value = false; };
+  const isFinal = () => confirmed.value && saved.value && loaded.value && dataReady() && result.value.issues.length === 0;
+  function applyConfig(c) {
+    if (!c || !Array.isArray(c.lines)) return;
+    lines.value = defaults.map(d => {
+      const x = c.lines.find(l => l.id === d.id);
+      return x ? {...d,qty:Math.max(0,Number(x.qty)||0),rate:Math.max(0,Number(x.rate)||0)} : {...d};
+    });
+    mapping.value = c.mapping && typeof c.mapping === 'object' ? {...c.mapping} : {};
+    confirmed.value = c.confirmed === true;
+    saved.value = true;
+    note.value = String(c.note || '');
+  }
+  async function initialize() {
+    if (busy.value) return;
+    busy.value = true;
+    try {
+      const c = await loadConfig();
+      applyConfig(c);
+      loaded.value = true;
+      message.value = c ? 'โหลดการตั้งค่าแล้ว' : 'ใช้ราคาเริ่มต้นจาก Draft กรุณาตรวจการจับคู่จุดกับ PO';
+    } catch (e) {
+      message.value = 'โหลดการตั้งค่าไม่ได้ กรุณาลองอีกครั้ง';
+      loaded.value = false;
+    } finally { busy.value = false; }
+  }
+  async function save() {
+    if (!loaded.value || busy.value) return;
+    if (lines.value.some(x => !Number.isFinite(Number(x.rate)) || Number(x.rate)<0 ||
+      !Number.isInteger(Number(x.qty)) || Number(x.qty)<0)) {
+      message.value = 'จำนวนและราคาต้องเป็นตัวเลขที่ถูกต้อง'; return;
+    }
+    busy.value = true;
+    try {
+      await saveConfig(JSON.parse(JSON.stringify({lines:lines.value,mapping:mapping.value,confirmed:confirmed.value,note:note.value})));
+      saved.value = true;
+      message.value = 'บันทึกการตั้งค่าแล้ว';
+    } catch (e) { message.value = 'บันทึกไม่สำเร็จ กรุณาลองอีกครั้ง'; }
+    finally { busy.value = false; }
+  }
+  const round = n => Math.round((n + Number.EPSILON)*100)/100;
+  const result = computed(() => {
+    const rows = new Map(lines.value.map(l => [l.id,{...l,planned:0,actual:0,missing:0,reduced:0,
+      denominator:0,dates:new Set(),details:[]}]));
+    const issues = [];
+    const daily = [];
+    days.value.forEach(d => {
+      const ctx = cycleContext(cycleId(d.date));
+      if (!ctx) { issues.push('ไม่มีตาราง ' + d.dateString); return; }
+      const idx = dayNumber(d.date.getFullYear(),d.date.getMonth(),d.date.getDate()) - ctx.startDayNum;
+      const day = {date:d.dateString,planned:0,actual:0,missing:0};
+      ['D','N'].forEach(shift => {
+        const b = board(d.date,d.dateString,shift,ctx.rows,idx);
+        const byCode = new Map(b.slots.map(s => [s.dailywork,s]));
+        const removed = new Set(reductions(d.dateString,shift));
+        groups(d.date,shift).forEach(g => (codes[shift][g.key] || []).slice(0,g.count).forEach(code => {
+          const id = slotId({code,defaultId:fallback(g.key,code)});
+          const row = rows.get(id);
+          if (!row) { issues.push('ยังไม่กำหนดประเภท ' + code); return; }
+          row.planned++;
+          day.planned++;
+          row.dates.add(d.dateString);
+          if (removed.has(code)) {
+            row.reduced++; row.missing++; day.missing++;
+            row.details.push({date:d.dateString,shift,code,reason:'R'});
+            return;
+          }
+          const s = byCode.get(code);
+          if (s && ['regular','swapped_in','spare_in'].includes(s.kind)) { row.actual++; day.actual++; }
+          else {
+            row.missing++; day.missing++;
+            row.details.push({date:d.dateString,shift,code,reason:'ขาดจุด'});
+          }
+        }));
+      });
+      daily.push(day);
+    });
+    const items = [...rows.values()].map(r => {
+      const denominator = r.dates.size;
+      if (Number(r.qty) > 0 && denominator === 0) issues.push('ยังไม่ได้จับคู่จุด: ' + r.name);
+      const deduction = denominator ? round(Number(r.rate)*r.missing/denominator) : 0;
+      const gross = round(Number(r.rate)*Number(r.qty));
+      return {...r,dates:undefined,denominator,gross,deduction,net:round(gross-deduction)};
+    });
+    const totals = items.reduce((a,r) => {
+      ['qty','planned','actual','missing','reduced','gross','deduction','net'].forEach(k => a[k] += Number(r[k]));
+      return a;
+    },{qty:0,planned:0,actual:0,missing:0,reduced:0,gross:0,deduction:0,net:0});
+    return {items,totals,daily,issues:[...new Set(issues)]};
+  });
+  const poTotals = computed(() => Object.keys(poNames).map(po => {
+    const items = result.value.items.filter(r => r.po === po);
+    const totals = items.reduce((a,r) => {
+      ['qty','planned','actual','missing','reduced','gross','deduction','net'].forEach(k => a[k] += Number(r[k]));
+      return a;
+    },{qty:0,planned:0,actual:0,missing:0,reduced:0,gross:0,deduction:0,net:0});
+    return {po,name:poNames[po],items,totals};
+  }));
+  const money = n => Number(n || 0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const escape = x => String(x ?? '').replace(/[&<>"']/g,c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const displayDate = s => String(s || '').split('-').reverse().join('/');
+  const emailText = computed(() => {
+    const p = poTotals.value.map(x => `PO ${x.po} (${x.name}) จำนวน ${x.totals.qty} คน\nค่าบริการ ${money(x.totals.gross)} บาท\nลดหนี้ ${money(x.totals.deduction)} บาท\nยอดวางบิล ${money(x.totals.net)} บาท`).join('\n\n');
+    return `${!isFinal() ? 'ร่างสำหรับตรวจสอบ\n' : ''}เรื่อง ใบสรุปยอดวางบิล Continental Tyres\n\nเรียน ฝ่ายบัญชี\n\nขอให้ดำเนินการออกบิลค่าบริการรักษาความปลอดภัย รอบ ${days.value.length ? displayDate(days.value[0].dateString)+' ถึง '+displayDate(days.value[days.value.length-1].dateString) : '-'}\n\n${p}\n\nรวมยอดวางบิล ${money(result.value.totals.net)} บาท\n\nขอบคุณครับ`;
+  });
+  function reportRows() {
+    const out = [['สรุปยอดวางบิล Continental Tyres'],['ช่วงวันที่',days.value.length ? displayDate(days.value[0].dateString) : '',days.value.length ? displayDate(days.value[days.value.length-1].dateString) : '']];
+    if (!isFinal()) out.push(['ร่าง กรุณาตรวจการจับคู่ PO และความพร้อมข้อมูลก่อนใช้งาน']);
+    poTotals.value.forEach(p => {
+      out.push([],['PO '+p.po,p.name],['ตำแหน่ง','จำนวนสัญญา','ราคาต่อคน','ค่าบริการ','วันทำงานต่อคน','จุดตามแผน','ปฏิบัติจริง','ขาดจุด','ลดจุด R','ลดหนี้','ยอดวางบิล']);
+      p.items.forEach(r => out.push([r.name,Number(r.qty),Number(r.rate),r.gross,r.denominator,r.planned,r.actual,r.missing,r.reduced,r.deduction,r.net]));
+      const t=p.totals;
+      out.push(['รวม',t.qty,'',round(t.gross),'',t.planned,t.actual,t.missing,t.reduced,round(t.deduction),round(t.net)]);
+    });
+    out.push([],['รายละเอียดขาดจุด'],['PO','ตำแหน่ง','วันที่','กะ','จุด','เหตุผล']);
+    result.value.items.forEach(r => r.details.forEach(d => out.push([r.po,r.name,displayDate(d.date),d.shift,d.code,d.reason])));
+    out.push([],['สรุปรายวัน'],['วันที่','จุดตามแผน','มีคนลงจุด','ขาดจุด']);
+    result.value.daily.forEach(d => out.push([displayDate(d.date),d.planned,d.actual,d.missing]));
+    out.push([],['รวมค่าบริการ',round(result.value.totals.gross)],['รวมลดหนี้',round(result.value.totals.deduction)],['รวมยอดวางบิล',round(result.value.totals.net)]);
+    return out;
+  }
+  function printReport() {
+    const win = window.open('','_blank');
+    if (!win) { message.value = 'กรุณาอนุญาตหน้าต่างพิมพ์'; return; }
+    const html = reportRows().map(row => '<tr>'+row.map(x => '<td>'+escape(typeof x === 'number' ? x : x)+'</td>').join('')+'</tr>').join('');
+    win.document.write('<!doctype html><html lang="th"><meta charset="utf-8"><title>สรุปยอดวางบิล</title><style>body{font:12px Arial,sans-serif}table{border-collapse:collapse;width:100%}td{border:1px solid #bbb;padding:5px} @page{size:A4 landscape;margin:10mm}</style><body><table>'+html+'</table></body></html>');
+    win.document.close(); win.focus(); win.print();
+  }
+  function exportCsv() {
+    const csv = reportRows().map(row => row.map(x => {
+      let s=String(x ?? '');
+      if (typeof x !== 'number' && /^[=+@\-\t\r]/.test(s)) s="'"+s;
+      return '"'+s.replace(/"/g,'""')+'"';
+    }).join(',')).join('\r\n');
+    const url=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));
+    const a=document.createElement('a'); a.href=url; a.download='Continental-billing.csv'; a.click();
+    setTimeout(() => URL.revokeObjectURL(url),1000);
+  }
+  // Store-only ZIP for a standards-compatible Excel workbook.
+  function exportExcel() {
+    const enc = new TextEncoder();
+    const xml = s => escape(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'');
+    const column = n => { let s=''; for (n++;n;n=Math.floor((n-1)/26)) s=String.fromCharCode(65+(n-1)%26)+s; return s; };
+    const sheet = reportRows().map((row,i) => '<row r="'+(i+1)+'">'+row.map((v,j) => {
+      const ref=column(j)+(i+1);
+      return typeof v === 'number' && Number.isFinite(v)
+        ? '<c r="'+ref+'"><v>'+v+'</v></c>'
+        : '<c r="'+ref+'" t="inlineStr"><is><t xml:space="preserve">'+xml(v ?? '')+'</t></is></c>';
+    }).join('')+'</row>').join('');
+    const files = {
+      '[Content_Types].xml':'<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+      '_rels/.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+      'xl/workbook.xml':'<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Billing" sheetId="1" r:id="rId1"/></sheets></workbook>',
+      'xl/_rels/workbook.xml.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+      'xl/worksheets/sheet1.xml':'<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="1" width="29" customWidth="1"/><col min="2" max="11" width="18" customWidth="1"/></cols><sheetData>'+sheet+'</sheetData></worksheet>'
+    };
+    const crc32 = bytes => {
+      let crc=0xffffffff;
+      for (const b of bytes) { crc ^= b; for (let i=0;i<8;i++) crc=(crc>>>1)^((crc&1)?0xedb88320:0); }
+      return (crc^0xffffffff)>>>0;
+    };
+    const header = (len, fields) => {
+      const a=new Uint8Array(len), v=new DataView(a.buffer);
+      fields.forEach(([off,num,size]) => size===2 ? v.setUint16(off,num,true) : v.setUint32(off,num,true));
+      return a;
+    };
+    const local=[], central=[]; let offset=0, centralSize=0, count=0;
+    for (const [name,body] of Object.entries(files)) {
+      const n=enc.encode(name), b=enc.encode(body), crc=crc32(b);
+      const h=header(30,[[0,0x04034b50,4],[4,20,2],[6,0x800,2],[14,crc,4],[18,b.length,4],[22,b.length,4],[26,n.length,2]]);
+      const c=header(46,[[0,0x02014b50,4],[4,20,2],[6,20,2],[8,0x800,2],[16,crc,4],[20,b.length,4],[24,b.length,4],[28,n.length,2],[42,offset,4]]);
+      local.push(h,n,b); central.push(c,n); offset+=h.length+n.length+b.length; centralSize+=c.length+n.length; count++;
+    }
+    const end=header(22,[[0,0x06054b50,4],[8,count,2],[10,count,2],[12,centralSize,4],[16,offset,4]]);
+    const url=URL.createObjectURL(new Blob([...local,...central,end],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+    const a=document.createElement('a'); a.href=url; a.download='Continental-billing.xlsx'; a.click();
+    setTimeout(() => URL.revokeObjectURL(url),1000);
+  }
+  async function copyEmail() {
+    try { await navigator.clipboard.writeText(emailText.value); message.value='คัดลอกข้อความแล้ว'; }
+    catch (e) { message.value='คัดลอกข้อความอัตโนมัติไม่ได้ กรุณาเลือกข้อความในช่องอีเมล'; }
+  }
+  return {lines,mapping,confirmed,message,loaded,busy,note,slots,slotId,invalidate,markDirty,isFinal,initialize,save,result,poTotals,poNames,money,
+    emailText,printReport,exportCsv,exportExcel,copyEmail,dataReady};
+}

@@ -297,6 +297,11 @@
             🖨️ สรุปชั่วโมงการปฏิบัติงาน
             <span v-if="!isAdmin" class="text-[9px] bg-slate-200 text-slate-600 px-1 py-0.2 rounded">เฉพาะ Admin</span>
           </button>
+          <button v-if="isAdmin" @click="selectTab('invoice')"
+                  :class="currentTab === 'invoice' ? 'bg-amber-500 text-slate-950 font-bold shadow-sm' : 'text-slate-600 hover:bg-slate-100'"
+                  class="px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition whitespace-nowrap shrink-0">
+            🧾 สรุปยอดวางบิล
+          </button>
           <button v-if="isAdmin" @click="selectTab('wage_summary')" 
                   :class="currentTab === 'wage_summary' ? 'bg-amber-500 text-slate-950 font-bold shadow-sm' : 'text-slate-600 hover:bg-slate-100'"
                   class="px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition whitespace-nowrap shrink-0">
@@ -1704,6 +1709,86 @@
       <!-- ===================================================================== -->
       <!-- TAB 5: สรุปชั่วโมงการปฏิบัติงาน (ADMIN ONLY & 4 SIGNATURE BLOCKS)     -->
       <!-- ===================================================================== -->
+      <section v-if="currentTab === 'invoice' && isAdmin" class="space-y-4">
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-wrap justify-between items-center gap-3">
+          <div>
+            <h2 class="font-bold text-lg text-slate-800">สรุปยอดวางบิล Continental Tyres</h2>
+            <p class="text-sm text-slate-600">รอบ {{ formatDisplayDate(currentCycleDays[0]?.dateString) }} ถึง {{ formatDisplayDate(currentCycleDays[currentCycleDays.length - 1]?.dateString) }} · อ้างอิงรอบตารางเวรที่เลือก</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button @click="invoice.exportExcel()" class="bg-emerald-700 text-white rounded-lg px-3 py-2 font-semibold">Export Excel</button>
+            <button @click="invoice.printReport()" class="bg-amber-500 text-slate-950 rounded-lg px-3 py-2 font-semibold">พิมพ์ / PDF</button>
+          </div>
+        </div>
+        <div v-if="!invoice.dataReady()" class="bg-amber-100 p-3 rounded-lg">กำลังรอข้อมูลตารางและสแปร์ รายงานอาจยังไม่ครบ</div>
+        <div v-if="!invoice.isFinal()" class="bg-amber-100 p-3 rounded-lg text-sm">ร่างสำหรับตรวจสอบ กรุณาตรวจราคา จำนวน และการจับคู่จุดกับ PO แล้วบันทึกก่อนนำยอดไปใช้</div>
+        <div v-if="invoice.result.issues.length" class="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm">
+          <p class="font-semibold">รายการที่ต้องตรวจการจับคู่</p>
+          <p v-for="issue in invoice.result.issues" :key="issue">{{ issue }}</p>
+        </div>
+        <p class="text-sm text-slate-600">จำนวนตามสัญญา {{ invoice.result.totals.qty }} คน · จุดตามแผนในรอบ {{ invoice.result.totals.planned }} จุด-วัน/กะ · ปฏิบัติจริง {{ invoice.result.totals.actual }} · ขาด {{ invoice.result.totals.missing }} · ลดจุด R {{ invoice.result.totals.reduced }}</p>
+        <p class="text-xs text-slate-600">ยอดปฏิบัติจริงอ้างอิงตารางเวร การสลับจุด และสแปร์ที่บันทึกลงจุด กรุณาตรวจเทียบใบลงชื่อก่อนส่งบัญชี จุด R ถูกนับเป็นขาดจุดสำหรับคำนวณลดหนี้</p>
+        <details class="bg-white rounded-xl border border-slate-200 p-4">
+          <summary class="font-bold cursor-pointer">ตรวจจำนวนจุดรายวันเทียบ 29 จุด</summary>
+          <p class="text-xs text-slate-600 my-2">ตารางคำนวณจากจุดที่กำหนดในตารางเวรของแต่ละวัน หากไม่ครบ 29 จุด กรุณาตรวจวันทำงานเฉพาะตำแหน่งและเงื่อนไขสัญญาก่อนยืนยัน</p>
+          <div v-for="d in invoice.result.daily" :key="d.date" class="text-xs border-b py-1" :class="d.planned !== 29 ? 'text-amber-800' : 'text-slate-600'">
+            {{ formatDisplayDate(d.date) }} · ตามแผน {{ d.planned }} · มีคนลงจุด {{ d.actual }} · ขาด {{ d.missing }}
+            <b v-if="d.planned !== 29"> · ต่างจาก 29 จุด</b>
+          </div>
+        </details>
+        <div v-for="p in invoice.poTotals" :key="p.po" class="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+          <h3 class="font-bold text-slate-800">PO {{ p.po }} · {{ p.name }} · {{ p.totals.qty }} คน</h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs border-collapse whitespace-nowrap">
+              <thead class="bg-slate-100"><tr>
+                <th class="p-2 text-left">ตำแหน่ง</th><th>คน</th><th>ราคาต่อคน</th><th>ค่าบริการ</th><th>วันทำงาน</th><th>จุดตามแผน</th><th>ปฏิบัติจริง</th><th>ขาดจุด</th><th>R</th><th>ลดหนี้</th><th>ยอดวางบิล</th>
+              </tr></thead>
+              <tbody><tr v-for="r in p.items" :key="r.id" class="border-b border-slate-200 text-center">
+                <td class="p-2 text-left font-semibold">{{ r.name }}</td><td>{{ r.qty }}</td><td>{{ invoice.money(r.rate) }}</td><td>{{ invoice.money(r.gross) }}</td>
+                <td>{{ r.denominator }}</td><td>{{ r.planned }}</td><td>{{ r.actual }}</td><td>{{ r.missing }}</td><td>{{ r.reduced }}</td>
+                <td>{{ invoice.money(r.deduction) }}</td><td class="font-bold">{{ invoice.money(r.net) }}</td>
+              </tr></tbody>
+              <tfoot class="bg-slate-100 font-bold text-center"><tr><td class="p-2 text-left">รวม</td><td>{{ p.totals.qty }}</td><td></td><td>{{ invoice.money(p.totals.gross) }}</td><td></td><td>{{ p.totals.planned }}</td><td>{{ p.totals.actual }}</td><td>{{ p.totals.missing }}</td><td>{{ p.totals.reduced }}</td><td>{{ invoice.money(p.totals.deduction) }}</td><td>{{ invoice.money(p.totals.net) }}</td></tr></tfoot>
+            </table>
+          </div>
+        </div>
+        <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-4 font-bold">รวมยอดวางบิล {{ invoice.money(invoice.result.totals.net) }} บาท · ลดหนี้ {{ invoice.money(invoice.result.totals.deduction) }} บาท</div>
+        <details class="bg-white rounded-xl border border-slate-200 p-4">
+          <summary class="font-bold cursor-pointer">รายละเอียดจุดขาด</summary>
+          <p class="text-xs text-slate-600 my-2">นับหลังจับคู่คนประจำ คนสลับจุด และสแปร์ที่ลงจุดแล้ว จุด R นับรวมในขาดจุดและแสดงแยกให้ตรวจสอบ</p>
+          <div v-for="r in invoice.result.items.filter(x => x.details.length)" :key="r.id" class="text-sm py-1 border-b">
+            <b>{{ r.name }} · PO {{ r.po }}</b>
+            <span v-for="d in r.details" :key="d.date+d.code" class="inline-block m-1 px-2 py-1 bg-red-50 rounded">{{ formatDisplayDate(d.date) }} {{ d.shift }} {{ d.code }} {{ d.reason }}</span>
+          </div>
+        </details>
+        <details class="bg-white rounded-xl border border-slate-200 p-4">
+          <summary class="font-bold cursor-pointer">ตั้งค่าราคา จำนวน และการจับคู่จุดกับ PO</summary>
+          <p class="text-sm text-slate-600 my-2">ค่าเริ่มต้นมาจาก Draft ให้ตรวจรหัสจุดของ Guard, Fire Man และตำแหน่งอื่นกับ PO ก่อนยืนยัน การเปลี่ยนค่ามีผลต่อรายงานทุกเดือน</p>
+          <div class="overflow-x-auto"><table class="text-sm w-full"><thead><tr><th class="text-left">ตำแหน่ง</th><th>จำนวน</th><th>ราคาต่อคน</th></tr></thead>
+            <tbody><tr v-for="r in invoice.lines" :key="r.id" class="border-b"><td class="py-1">{{ r.name }} · {{ r.po }}</td>
+              <td><input type="number" min="0" step="1" v-model.number="r.qty" @input="invoice.invalidate()" class="border rounded w-16 p-1"></td>
+              <td><input type="number" min="0" step="0.01" v-model.number="r.rate" @input="invoice.invalidate()" class="border rounded w-28 p-1"></td>
+            </tr></tbody></table></div>
+          <h4 class="font-bold mt-4">จับคู่รหัสจุดรายกะ</h4>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mt-2">
+            <label v-for="s in invoice.slots" :key="s.code" class="text-xs border rounded p-2">
+              {{ s.code }} · {{ s.label }}
+              <select :value="invoice.slotId(s)" @change="invoice.mapping[s.code] = $event.target.value; invoice.invalidate()" class="block w-full border rounded p-1 mt-1">
+                <option v-for="r in invoice.lines" :key="r.id" :value="r.id">{{ r.name }} · {{ r.po }}</option>
+              </select>
+            </label>
+          </div>
+          <label class="flex gap-2 items-center mt-4 text-sm"><input type="checkbox" v-model="invoice.confirmed" @change="invoice.markDirty()"> ตรวจสอบการจับคู่และอัตราแล้ว</label>
+          <button @click="invoice.save()" :disabled="!invoice.loaded || invoice.busy" class="mt-2 bg-blue-700 text-white rounded px-3 py-2 disabled:opacity-50">บันทึกการตั้งค่า</button>
+        </details>
+        <div class="bg-white rounded-xl border border-slate-200 p-4">
+          <h3 class="font-bold">ข้อความอีเมลถึงบัญชี</h3>
+          <textarea readonly :value="invoice.emailText" rows="12" class="border rounded-lg p-2 w-full mt-2 text-sm"></textarea>
+          <button @click="invoice.copyEmail()" class="bg-blue-700 text-white rounded px-3 py-2 mt-2">คัดลอกข้อความ</button>
+        </div>
+        <p class="text-sm text-slate-600" role="status">{{ invoice.message }}</p>
+      </section>
+
       <section v-if="currentTab === 'billing' && isAdmin" class="space-y-4">
         
         <!-- Controls & Date Range Selector -->
@@ -2796,6 +2881,7 @@
   <script src="firebase-config.js"></script>
 
   <!-- Application Logic -->
-  <script src="app.js?v=schedule-section-print"></script>
+  <script src="invoice.js?v=2"></script>
+  <script src="app.js?v=invoice-1"></script>
 </body>
 </html>

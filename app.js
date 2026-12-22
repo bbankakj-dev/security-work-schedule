@@ -1675,6 +1675,7 @@ createApp({
     // 1 & 3. LEAVE & REPLACEMENT SYSTEM (With Employee Code & Name for Both)
     // =========================================================================
     const leaveRecords = ref([]);
+    const leaveRecordsReady = ref(!CLOUD_ENABLED);
     const showLeaveModal = ref(false);
     const editingLeaveId = ref(null);
     const leaveForm = ref({
@@ -3423,6 +3424,24 @@ createApp({
       window.print();
     }
 
+    // รายงานวางบิลใช้จุดปฏิบัติงานรายกะชุดเดียวกับบอร์ดประจำวัน
+    const invoice = Vue.reactive(createInvoiceSummary({
+      ref, computed, days: currentCycleDays, cycleContext: getCycleContext,
+      cycleId: cycleIdForDate, dayNumber: utcDayNum, groups: getFixedSlotGroups,
+      codes: DAILYWORK_CODES, board: buildDayShiftBoard, reductions: getDailyReductionCodes,
+      dataReady: () => scheduleRowsReady.value && leaveRecordsReady.value && positionSwapsReady.value && spareArrivalsReady.value && dailyReductionsReady.value
+        && (!CLOUD_ENABLED || !!fbDb),
+      loadConfig: async () => {
+        if (!CLOUD_ENABLED) return safeParse('sws_invoice_config', null);
+        const snap = await fbDb.collection('settings').doc('invoice_contract').get();
+        return snap.exists ? snap.data() : null;
+      },
+      saveConfig: async config => {
+        if (!CLOUD_ENABLED) { localStorage.setItem('sws_invoice_config', JSON.stringify(config)); return; }
+        await fbDb.collection('settings').doc('invoice_contract').set(plain(config));
+      }
+    }));
+
     // =========================================================================
     // หน้า "ตารางเวรรวม (พิมพ์/Export)": เลือกช่วงวันที่ได้ พิมพ์/ส่งออกได้ มีช่องลายเซ็น (ข้ามรอบเงินเดือนได้)
     // =========================================================================
@@ -3928,6 +3947,7 @@ createApp({
     // ระบบสลับจุด (Position Swap ภายในกะเดียวกัน — Sup / Admin)
     // =========================================================================
     const positionSwaps = ref([]);
+    const positionSwapsReady = ref(!CLOUD_ENABLED);
     const showSwapModal = ref(false);
     const swapForm = ref({
       date: fmtDate(new Date()),
@@ -5447,6 +5467,7 @@ createApp({
 
     function selectTab(tab) {
       if (tab !== currentTab.value && !finishScheduleEditBeforeNavigation()) return;
+      if (tab === 'invoice' && !isAdmin.value) return;
       if (tab === 'schedule_admin' && !isAdmin.value) { alert('🔒 หน้าแก้ไขตารางเวรสงวนสิทธิ์เฉพาะ Admin'); return; }
       if (tab === 'billing' && !isAdmin.value) {
         alert('🔒 หัวข้อ "สรุปชั่วโมงการปฏิบัติงาน" สงวนสิทธิ์เฉพาะ Admin (Site Manager) เท่านั้น ตามข้อกำหนดข้อ 7');
@@ -5475,6 +5496,9 @@ createApp({
       if (tab === 'sign_sheet' && !isSupervisor.value) {
         alert('🔒 หัวข้อ "ใบลงชื่อเข้าปฏิบัติหน้าที่" สำหรับ Supervisor / Admin เท่านั้น กรุณาเข้าสู่ระบบก่อน');
         return;
+      }
+      if (tab === 'invoice') {
+        invoice.initialize();
       }
       if (tab === 'billing' || tab === 'schedule_print') {
         cloudCycleCache.value = {}; // เข้าหน้าวางบิล/พิมพ์ตารางทุกครั้ง โหลดตารางรอบอื่นจากระบบกลางใหม่
@@ -5720,6 +5744,7 @@ createApp({
         leaveRecords.value = snap.docs
           .map(d => d.data())
           .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
+        leaveRecordsReady.value = true;
         cloudStatus.value = 'online';
       }, onErr('leaveRecords'));
 
@@ -5761,6 +5786,7 @@ createApp({
       fbDb.collection('positionSwaps').onSnapshot(snap => {
         if (snap.metadata.hasPendingWrites) return;
         positionSwaps.value = snap.docs.map(d => d.data());
+        positionSwapsReady.value = true;
         sortPositionSwaps();
         cloudStatus.value = 'online';
       }, onErr('positionSwaps'));
@@ -6178,6 +6204,7 @@ createApp({
       billingGuardSummaries,
       billingSpareDispatches,
       printBilling,
+      invoice,
       getPositionWorkHours,
       selectedGuardNo,
       selectedGuard,
