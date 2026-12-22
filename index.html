@@ -1721,7 +1721,9 @@
           </div>
         </div>
         <div v-if="!invoice.dataReady()" class="bg-amber-100 p-3 rounded-lg">กำลังรอข้อมูลตารางและสแปร์ รายงานอาจยังไม่ครบ</div>
-        <div v-if="!invoice.isFinal()" class="bg-amber-100 p-3 rounded-lg text-sm">ร่างสำหรับตรวจสอบ กรุณาตรวจราคา จำนวน และการจับคู่จุดกับ PO แล้วบันทึกก่อนนำยอดไปใช้</div>
+        <div v-if="invoice.loaded && !invoice.saved" class="bg-amber-100 p-3 rounded-lg text-sm">มีการตั้งค่าที่ยังไม่ได้บันทึก กรุณาตรวจราคา จำนวน และการจับคู่จุดกับ PO แล้วบันทึก</div>
+        <div v-if="invoice.saved && !invoice.confirmed" class="bg-amber-50 p-3 rounded-lg text-sm">บันทึกแล้ว กรุณายืนยันการจับคู่และอัตราเมื่อพร้อม</div>
+        <div v-if="invoice.result.totals.pending" class="bg-amber-50 p-3 rounded-lg text-sm">ยังมี {{ invoice.result.totals.pending }} จุดรอสรุปยอดหลังจบกะ ยอดวางบิลขณะนี้เป็นยอดเบื้องต้น</div>
         <div v-if="invoice.result.issues.length" class="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm">
           <p class="font-semibold">รายการที่ต้องตรวจการจับคู่</p>
           <p v-for="issue in invoice.result.issues" :key="issue">{{ issue }}</p>
@@ -1777,6 +1779,18 @@
         <details class="bg-white rounded-xl border border-slate-200 p-4">
           <summary class="font-bold cursor-pointer">แก้ไข PO ตำแหน่ง ราคา จำนวน และการจับคู่จุด</summary>
           <p class="text-sm text-slate-600 my-2">ค่าเริ่มต้นมาจาก Draft ให้ตรวจรหัสจุดของ Guard, Fire Man และตำแหน่งอื่นกับ PO ก่อนยืนยัน การเปลี่ยนค่ามีผลต่อรายงานทุกเดือน</p>
+          <h4 class="font-bold mt-3">สรุปจำนวนและค่าบริการแยก PO</h4>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm border-collapse my-2">
+              <thead class="bg-slate-100"><tr><th class="text-left p-2">PO</th><th>จำนวนคน</th><th>ค่าบริการ</th><th>ลดหนี้</th><th>ยอดวางบิล</th></tr></thead>
+              <tbody><tr v-for="p in invoice.poTotals" :key="p.po" class="border-b text-center">
+                <td class="text-left p-2">{{ p.number || 'PO ใหม่' }} · {{ p.name }}</td><td>{{ p.totals.qty }}</td>
+                <td>{{ invoice.money(p.totals.gross) }}</td><td>{{ invoice.money(p.totals.deduction) }}</td><td>{{ invoice.money(p.totals.net) }}</td>
+              </tr></tbody>
+              <tfoot class="font-bold bg-slate-100 text-center"><tr><td class="text-left p-2">รวมทุก PO</td><td>{{ invoice.result.totals.qty }}</td>
+                <td>{{ invoice.money(invoice.result.totals.gross) }}</td><td>{{ invoice.money(invoice.result.totals.deduction) }}</td><td>{{ invoice.money(invoice.result.totals.net) }}</td></tr></tfoot>
+            </table>
+          </div>
           <div class="space-y-2">
             <div v-for="p in invoice.purchaseOrders" :key="p.id" class="flex flex-wrap gap-2 items-center">
               <label>เลข PO <input v-model.trim="p.number" @input="invoice.invalidate()" class="border rounded p-1 w-36"></label>
@@ -1807,6 +1821,7 @@
           </div>
           <label class="flex gap-2 items-center mt-4 text-sm"><input type="checkbox" v-model="invoice.confirmed" @change="invoice.markDirty()"> ตรวจสอบการจับคู่และอัตราแล้ว</label>
           <button @click="invoice.save()" :disabled="!invoice.loaded || invoice.busy" class="mt-2 bg-blue-700 text-white rounded px-3 py-2 disabled:opacity-50">บันทึกการตั้งค่า</button>
+          <p v-if="invoice.message" role="status" class="text-sm mt-2" :class="invoice.saved ? 'text-emerald-700' : 'text-slate-600'">{{ invoice.message }}</p>
         </details>
         <div class="bg-white rounded-xl border border-slate-200 p-4">
           <h3 class="font-bold">ข้อความอีเมลถึงบัญชี</h3>
@@ -2908,7 +2923,7 @@
   <script src="firebase-config.js"></script>
 
   <!-- Application Logic -->
-  <script src="invoice.js?v=3"></script>
+  <script src="invoice.js?v=4"></script>
   <script src="app.js?v=invoice-2"></script>
 </body>
 </html>

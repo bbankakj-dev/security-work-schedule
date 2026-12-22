@@ -52,8 +52,13 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     const id = Object.prototype.hasOwnProperty.call(mapping.value,slot.code) ? mapping.value[slot.code] : slot.defaultId;
     return lines.value.some(l => l.id === id) ? id : '';
   };
-  const invalidate = () => { confirmed.value = false; saved.value = false; message.value = 'กรุณาบันทึกการตั้งค่าและตรวจการจับคู่จุดกับ PO'; };
-  const markDirty = () => { saved.value = false; };
+  let editVersion = 0;
+  const markDirty = () => {
+    editVersion++;
+    saved.value = false;
+    message.value = 'มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก';
+  };
+  const invalidate = () => { confirmed.value = false; markDirty(); };
   function addPo() {
     purchaseOrders.value.push({id:newId('po'),number:'',name:''});
     invalidate();
@@ -112,10 +117,11 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
       message.value = 'จำนวนและราคาต้องเป็นตัวเลขที่ถูกต้อง'; return;
     }
     busy.value = true;
+    const versionToSave = editVersion;
     try {
       await saveConfig(JSON.parse(JSON.stringify({lines:lines.value,purchaseOrders:purchaseOrders.value,mapping:mapping.value,confirmed:confirmed.value,note:note.value})));
-      saved.value = true;
-      message.value = 'บันทึกการตั้งค่าแล้ว';
+      saved.value = editVersion === versionToSave;
+      message.value = saved.value ? 'บันทึกการตั้งค่าแล้ว' : 'บันทึกแล้ว แต่มีการเปลี่ยนแปลงเพิ่มเติม กรุณาบันทึกอีกครั้ง';
     } catch (e) { message.value = 'บันทึกไม่สำเร็จ กรุณาลองอีกครั้ง'; }
     finally { busy.value = false; }
   }
@@ -213,12 +219,37 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     out.push([],['รวมค่าบริการ',round(result.value.totals.gross)],['รวมลดหนี้',round(result.value.totals.deduction)],['รวมยอดวางบิล',round(result.value.totals.net)]);
     return out;
   }
+  let printFrame = null;
   function printReport() {
-    const win = window.open('','_blank');
-    if (!win) { message.value = 'กรุณาอนุญาตหน้าต่างพิมพ์'; return; }
+    if (printFrame) { message.value = 'กรุณาปิดหน้าพิมพ์เดิมก่อน'; return; }
     const html = reportRows().map(row => '<tr>'+row.map(x => '<td>'+escape(typeof x === 'number' ? x : x)+'</td>').join('')+'</tr>').join('');
-    win.document.write('<!doctype html><html lang="th"><meta charset="utf-8"><title>สรุปยอดวางบิล</title><style>body{font:12px Arial,sans-serif}table{border-collapse:collapse;width:100%}td{border:1px solid #bbb;padding:5px} @page{size:A4 landscape;margin:10mm}</style><body><table>'+html+'</table></body></html>');
-    win.document.close(); win.focus(); win.print();
+    const frame = document.createElement('iframe');
+    printFrame = frame;
+    frame.title = 'สรุปยอดวางบิลสำหรับพิมพ์';
+    frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:100vw;height:100vh;border:0;pointer-events:none';
+    let cleanupTimer;
+    const cleanup = () => {
+      clearTimeout(cleanupTimer);
+      window.removeEventListener('afterprint', onAfterPrint);
+      frame.remove();
+      if (printFrame === frame) printFrame = null;
+    };
+    const onAfterPrint = () => setTimeout(cleanup, 250);
+    frame.onload = () => {
+      try {
+        const win = frame.contentWindow;
+        if (!win) throw new Error('Print frame unavailable');
+        win.addEventListener('afterprint', onAfterPrint, {once:true});
+        window.addEventListener('afterprint', onAfterPrint, {once:true});
+        cleanupTimer = setTimeout(cleanup, 600000);
+        win.print();
+      } catch (e) {
+        cleanup();
+        message.value = 'เปิดหน้าพิมพ์ไม่ได้ กรุณาลองอีกครั้ง';
+      }
+    };
+    frame.srcdoc = '<!doctype html><html lang="th"><meta charset="utf-8"><title>สรุปยอดวางบิล</title><style>body{font:12px Arial,sans-serif}table{border-collapse:collapse;width:100%}td{border:1px solid #bbb;padding:5px}tr{break-inside:avoid} @page{size:A4 landscape;margin:10mm}</style><body><table>'+html+'</table></body></html>';
+    document.body.appendChild(frame);
   }
   function exportCsv() {
     const csv = reportRows().map(row => row.map(x => {
@@ -274,6 +305,6 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     try { await navigator.clipboard.writeText(emailText.value); message.value='คัดลอกข้อความแล้ว'; }
     catch (e) { message.value='คัดลอกข้อความอัตโนมัติไม่ได้ กรุณาเลือกข้อความในช่องอีเมล'; }
   }
-  return {lines,purchaseOrders,poNumber,addPo,removePo,addLine,removeLine,mapping,confirmed,message,loaded,busy,note,slots,slotId,invalidate,markDirty,isFinal,initialize,save,result,poTotals,dayLabel,money,
+  return {lines,purchaseOrders,poNumber,addPo,removePo,addLine,removeLine,mapping,confirmed,saved,message,loaded,busy,note,slots,slotId,invalidate,markDirty,isFinal,initialize,save,result,poTotals,dayLabel,money,
     emailText,printReport,exportCsv,exportExcel,copyEmail,dataReady};
 }
