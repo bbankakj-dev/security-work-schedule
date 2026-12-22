@@ -3559,11 +3559,19 @@ createApp({
       })));
     }));
 
-    function printSchedule() {
+    function printSchedule(section = '') {
       if (!isAdmin.value) return;
-      document.body.classList.remove('print-schedule-mode', 'print-schedule-regular', 'print-schedule-spare-roster', 'print-schedule-leaves', 'print-schedule-spare-log', 'print-schedule-reductions');
-      window.focus();
-      window.print();
+      const sections = ['regular', 'spare-roster', 'leaves', 'spare-log', 'reductions'];
+      const classes = ['print-schedule-mode', 'print-schedule-section', ...sections.map(s => `print-schedule-${s}`)];
+      const cleanup = () => {
+        document.body.classList.remove(...classes);
+        window.removeEventListener('afterprint', cleanup);
+      };
+      cleanup();
+      document.body.classList.add('print-schedule-mode');
+      if (sections.includes(section)) document.body.classList.add('print-schedule-section', `print-schedule-${section}`);
+      window.addEventListener('afterprint', cleanup);
+      try { window.focus(); window.print(); } catch (e) { cleanup(); throw e; }
     }
 
     function printAdminSchedule() {
@@ -3622,6 +3630,10 @@ createApp({
       lines.push(['สรุปรายการลดจุดปฏิบัติงาน']);
       lines.push(['วันที่', 'กะ', 'Dailywork', 'ตำแหน่ง', 'ผู้ปฏิบัติงาน / สถานะ']);
       schedReductionsInRange.value.forEach(r => lines.push([formatDisplayDate(r.date), r.shift, r.code, r.position || '-', r.label]));
+      lines.push([]);
+      lines.push(['ลายเซ็น', 'Site Manager', 'Account Executive', 'Account Manager', 'Continental - Safety office']);
+      lines.push(['ลงชื่อ', '________________', '________________', '________________', '________________']);
+      lines.push(['วันที่', '', '', '', '']);
       return lines.map(l => l.map(csvCell).join(',')).join('\r\n');
     }
 
@@ -3642,21 +3654,17 @@ createApp({
       if (!isAdmin.value) return;
       const { days, rows, stats } = schedPrint.value;
       const dayHeads = days.map(d => `${d.dayNumber}/${d.monthNumber} ${d.dayName}`);
-      const lines = [[`สรุปตารางเวรและสแปร์ · ${schedStartDate.value} ถึง ${schedEndDate.value}`]];
+      const lines = [[`สรุปตารางเวรและสแปร์ · ${formatDisplayDate(schedStartDate.value)} ถึง ${formatDisplayDate(schedEndDate.value)}`]];
       if (section === 'regular') {
         lines.push(['1. ตารางเวรรวม และสรุปสแปร์รายวัน']);
-        lines.push(['No.', 'ตำแหน่ง', 'รหัส', 'ชื่อ-นามสกุล', ...dayHeads, 'D', 'N', 'H', 'R', 'รวมวัน']);
-        rows.forEach(r => lines.push([r.no, r.position, r.code || '-', r.name, ...r.shifts, r.d, r.n, r.h, r.r, r.workDays]));
+        lines.push(['No.', 'ตำแหน่ง', 'รหัส', 'ชื่อ-นามสกุล', ...dayHeads, 'D', 'N', 'PH', 'H', 'R', 'L', 'รวมวัน']);
+        rows.forEach(r => lines.push([r.no, r.position, r.code || '-', r.name, ...r.shifts, r.d, r.n, r.ph, r.h, r.r, r.l, r.workDays]));
         lines.push([]);
         [['D', 'กะเช้า'], ['N', 'กะดึก']].forEach(([k, label]) => {
           lines.push([`${label}: ขอสแปร์`, ...stats.map(s => s ? s[k].requested : '')]);
           lines.push([`${label}: สแปร์ที่มา`, ...stats.map(s => s ? s[k].arrived : '')]);
           lines.push([`${label}: สถานะ`, ...stats.map(s => s && s[k].status !== 'none' ? spareStatusText(s[k]).replace(/[✓⚠️⏳]/g, '').trim() : '')]);
         });
-        lines.push([]);
-        lines.push(['ตารางสแปร์ที่เข้าปฏิบัติงาน']);
-        lines.push(['No.', 'รหัส', 'ชื่อ-สกุล', ...dayHeads]);
-        schedSpareRoster.value.forEach(r => lines.push([r.no, r.code, r.name, ...r.shifts]));
       } else if (section === 'spare-roster') {
         lines.push(['ตารางสแปร์ที่เข้าปฏิบัติงาน']);
         lines.push(['No.', 'รหัส', 'ชื่อ-สกุล', ...dayHeads]);
