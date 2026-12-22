@@ -1726,55 +1726,82 @@
           <p class="font-semibold">รายการที่ต้องตรวจการจับคู่</p>
           <p v-for="issue in invoice.result.issues" :key="issue">{{ issue }}</p>
         </div>
-        <p class="text-sm text-slate-600">จำนวนตามสัญญา {{ invoice.result.totals.qty }} คน · จุดตามแผนในรอบ {{ invoice.result.totals.planned }} จุด-วัน/กะ · ปฏิบัติจริง {{ invoice.result.totals.actual }} · ขาด {{ invoice.result.totals.missing }} · ลดจุด R {{ invoice.result.totals.reduced }}</p>
-        <p class="text-xs text-slate-600">ยอดปฏิบัติจริงอ้างอิงตารางเวร การสลับจุด และสแปร์ที่บันทึกลงจุด กรุณาตรวจเทียบใบลงชื่อก่อนส่งบัญชี จุด R ถูกนับเป็นขาดจุดสำหรับคำนวณลดหนี้</p>
+        <p class="text-sm text-slate-600">จำนวนตามสัญญา {{ invoice.result.totals.qty }} คน · จุดตามแผนในรอบ {{ invoice.result.totals.planned }} จุด-วัน/กะ · ปฏิบัติจริง {{ invoice.result.totals.actual }} · ขาด {{ invoice.result.totals.missing }} · ลดจุด R {{ invoice.result.totals.reduced }} · รอสรุปยอด {{ invoice.result.totals.pending }}</p>
+        <p class="text-xs text-slate-600">ยอดปฏิบัติอ้างอิงตารางเวร การสลับจุด และสแปร์ที่ลงจุดแล้ว จุด R วางบิลเต็ม กะที่ยังไม่สิ้นสุดรอสรุปยอดและยังไม่ลดหนี้ กรุณาตรวจเทียบใบลงชื่อก่อนส่งบัญชี</p>
         <details class="bg-white rounded-xl border border-slate-200 p-4">
-          <summary class="font-bold cursor-pointer">ตรวจจำนวนจุดรายวันเทียบ 29 จุด</summary>
-          <p class="text-xs text-slate-600 my-2">ตารางคำนวณจากจุดที่กำหนดในตารางเวรของแต่ละวัน หากไม่ครบ 29 จุด กรุณาตรวจวันทำงานเฉพาะตำแหน่งและเงื่อนไขสัญญาก่อนยืนยัน</p>
-          <div v-for="d in invoice.result.daily" :key="d.date" class="text-xs border-b py-1" :class="d.planned !== 29 ? 'text-amber-800' : 'text-slate-600'">
-            {{ formatDisplayDate(d.date) }} · ตามแผน {{ d.planned }} · มีคนลงจุด {{ d.actual }} · ขาด {{ d.missing }}
-            <b v-if="d.planned !== 29"> · ต่างจาก 29 จุด</b>
+          <summary class="font-bold cursor-pointer">ตรวจจุด</summary>
+          <p class="text-xs text-slate-600 my-2">จำนวนจุดอ้างอิงแผนของแต่ละวัน รวมจุดที่ลด R ไว้ในยอดวางบิลเต็ม</p>
+          <div v-for="d in invoice.result.daily" :key="d.date" class="text-xs border-b py-1 text-slate-600">
+            {{ formatDisplayDate(d.date) }} · {{ invoice.dayLabel(d) }} · มีคนลงจุด {{ d.actual }} · ขาด {{ d.missing }} · R {{ d.reduced }} · รอสรุปยอด {{ d.pending }}
           </div>
         </details>
         <div v-for="p in invoice.poTotals" :key="p.po" class="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
-          <h3 class="font-bold text-slate-800">PO {{ p.po }} · {{ p.name }} · {{ p.totals.qty }} คน</h3>
+          <h3 class="font-bold text-slate-800">PO {{ p.number }} · {{ p.name }} · {{ p.totals.qty }} คน</h3>
           <div class="overflow-x-auto">
             <table class="w-full text-xs border-collapse whitespace-nowrap">
               <thead class="bg-slate-100"><tr>
-                <th class="p-2 text-left">ตำแหน่ง</th><th>คน</th><th>ราคาต่อคน</th><th>ค่าบริการ</th><th>วันทำงาน</th><th>จุดตามแผน</th><th>ปฏิบัติจริง</th><th>ขาดจุด</th><th>R</th><th>ลดหนี้</th><th>ยอดวางบิล</th>
+                <th class="p-2 text-left">ตำแหน่ง</th><th>คน</th><th>ราคาต่อคน</th><th>ค่าบริการ</th><th>จำนวนวันในรอบ</th><th>จุดตามแผน</th><th>ปฏิบัติจริง</th><th>ขาดจุด</th><th>R</th><th>รอสรุปยอด</th><th>ลดหนี้</th><th>ยอดวางบิล</th>
               </tr></thead>
               <tbody><tr v-for="r in p.items" :key="r.id" class="border-b border-slate-200 text-center">
                 <td class="p-2 text-left font-semibold">{{ r.name }}</td><td>{{ r.qty }}</td><td>{{ invoice.money(r.rate) }}</td><td>{{ invoice.money(r.gross) }}</td>
-                <td>{{ r.denominator }}</td><td>{{ r.planned }}</td><td>{{ r.actual }}</td><td>{{ r.missing }}</td><td>{{ r.reduced }}</td>
+                <td>{{ r.denominator }}</td><td>{{ r.planned }}</td><td>{{ r.actual }}</td><td>{{ r.missing }}</td><td>{{ r.reduced }}</td><td class="text-amber-700">{{ r.pending }}</td>
                 <td>{{ invoice.money(r.deduction) }}</td><td class="font-bold">{{ invoice.money(r.net) }}</td>
               </tr></tbody>
-              <tfoot class="bg-slate-100 font-bold text-center"><tr><td class="p-2 text-left">รวม</td><td>{{ p.totals.qty }}</td><td></td><td>{{ invoice.money(p.totals.gross) }}</td><td></td><td>{{ p.totals.planned }}</td><td>{{ p.totals.actual }}</td><td>{{ p.totals.missing }}</td><td>{{ p.totals.reduced }}</td><td>{{ invoice.money(p.totals.deduction) }}</td><td>{{ invoice.money(p.totals.net) }}</td></tr></tfoot>
+              <tfoot class="bg-slate-100 font-bold text-center"><tr><td class="p-2 text-left">รวม</td><td>{{ p.totals.qty }}</td><td></td><td>{{ invoice.money(p.totals.gross) }}</td><td></td><td>{{ p.totals.planned }}</td><td>{{ p.totals.actual }}</td><td>{{ p.totals.missing }}</td><td>{{ p.totals.reduced }}</td><td>{{ p.totals.pending }}</td><td>{{ invoice.money(p.totals.deduction) }}</td><td>{{ invoice.money(p.totals.net) }}</td></tr></tfoot>
             </table>
           </div>
         </div>
         <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-4 font-bold">รวมยอดวางบิล {{ invoice.money(invoice.result.totals.net) }} บาท · ลดหนี้ {{ invoice.money(invoice.result.totals.deduction) }} บาท</div>
         <details class="bg-white rounded-xl border border-slate-200 p-4">
-          <summary class="font-bold cursor-pointer">รายละเอียดจุดขาด</summary>
-          <p class="text-xs text-slate-600 my-2">นับหลังจับคู่คนประจำ คนสลับจุด และสแปร์ที่ลงจุดแล้ว จุด R นับรวมในขาดจุดและแสดงแยกให้ตรวจสอบ</p>
+          <summary class="font-bold cursor-pointer">วิธีคำนวณลดหนี้รายตำแหน่ง</summary>
+          <p class="text-sm text-slate-600">ทุกตำแหน่งใช้จำนวนวันปฏิทินของรอบ 23–22 เป็นตัวหาร รวมวันเสาร์และอาทิตย์</p>
+          <div v-for="r in invoice.result.items.filter(x => x.id === 'reception' || x.missing || x.reduced || x.pending)" :key="r.id" class="py-2 border-b text-sm">
+            <b>{{ r.name }} · PO {{ invoice.poNumber(r.po) }}</b>
+            <p v-if="r.denominator">ราคาต่อวัน {{ invoice.money(r.rate) }} ÷ {{ r.denominator }} วัน ≈ {{ invoice.money(r.dailyRate) }} บาท</p>
+            <p v-if="r.denominator">ลดหนี้ {{ invoice.money(r.rate) }} ÷ {{ r.denominator }} × {{ r.missing }} จุด = {{ invoice.money(r.deduction) }} บาท</p>
+            <p v-else class="text-amber-700">ยังไม่มีวันทำงานที่จับคู่ กรุณาตรวจการตั้งค่า</p>
+            <p>ค่าบริการ {{ invoice.money(r.gross) }} − ลดหนี้ {{ invoice.money(r.deduction) }} = {{ invoice.money(r.net) }} บาท</p>
+            <p v-if="r.reduced || r.pending" class="text-slate-600">R {{ r.reduced }} จุดวางบิลเต็ม · รอสรุปยอด {{ r.pending }} จุด</p>
+          </div>
+          <p class="text-xs text-slate-500 mt-2">คำนวณด้วยราคาต่อวันเต็มก่อนปัดยอดลดหนี้เป็นทศนิยม 2 ตำแหน่ง</p>
+        </details>
+        <details class="bg-white rounded-xl border border-slate-200 p-4">
+          <summary class="font-bold cursor-pointer">รายละเอียดจุดขาดและลดจุด</summary>
+          <p class="text-xs text-slate-600 my-2">คิดลดหนี้เฉพาะจุดขาดหลังจบกะ R วางบิลเต็ม ส่วนกะที่ยังไม่จบรอสรุปยอด</p>
           <div v-for="r in invoice.result.items.filter(x => x.details.length)" :key="r.id" class="text-sm py-1 border-b">
-            <b>{{ r.name }} · PO {{ r.po }}</b>
-            <span v-for="d in r.details" :key="d.date+d.code" class="inline-block m-1 px-2 py-1 bg-red-50 rounded">{{ formatDisplayDate(d.date) }} {{ d.shift }} {{ d.code }} {{ d.reason }}</span>
+            <b>{{ r.name }} · PO {{ invoice.poNumber(r.po) }}</b>
+            <span v-for="d in r.details" :key="d.date+d.code" class="inline-block m-1 px-2 py-1 rounded" :class="d.status === 'pending' ? 'bg-amber-100' : d.status === 'reduced' ? 'bg-slate-100' : 'bg-red-50'">{{ formatDisplayDate(d.date) }} {{ d.shift }} {{ d.code }} {{ d.reason }}</span>
+            <p class="text-xs text-slate-600">วิธีคิด {{ invoice.money(r.rate) }} ÷ {{ r.denominator }} วัน × {{ r.missing }} จุดขาดที่สรุปแล้ว = {{ invoice.money(r.deduction) }} บาท<span v-if="r.reduced"> · R {{ r.reduced }} จุดวางบิลเต็ม</span></p>
           </div>
         </details>
         <details class="bg-white rounded-xl border border-slate-200 p-4">
-          <summary class="font-bold cursor-pointer">ตั้งค่าราคา จำนวน และการจับคู่จุดกับ PO</summary>
+          <summary class="font-bold cursor-pointer">แก้ไข PO ตำแหน่ง ราคา จำนวน และการจับคู่จุด</summary>
           <p class="text-sm text-slate-600 my-2">ค่าเริ่มต้นมาจาก Draft ให้ตรวจรหัสจุดของ Guard, Fire Man และตำแหน่งอื่นกับ PO ก่อนยืนยัน การเปลี่ยนค่ามีผลต่อรายงานทุกเดือน</p>
-          <div class="overflow-x-auto"><table class="text-sm w-full"><thead><tr><th class="text-left">ตำแหน่ง</th><th>จำนวน</th><th>ราคาต่อคน</th></tr></thead>
-            <tbody><tr v-for="r in invoice.lines" :key="r.id" class="border-b"><td class="py-1">{{ r.name }} · {{ r.po }}</td>
+          <div class="space-y-2">
+            <div v-for="p in invoice.purchaseOrders" :key="p.id" class="flex flex-wrap gap-2 items-center">
+              <label>เลข PO <input v-model.trim="p.number" @input="invoice.invalidate()" class="border rounded p-1 w-36"></label>
+              <label>ชื่อ PO <input v-model.trim="p.name" @input="invoice.invalidate()" class="border rounded p-1 w-32"></label>
+              <button @click="invoice.removePo(p.id)" class="text-red-700 underline">ลบ PO</button>
+            </div>
+            <button @click="invoice.addPo()" class="bg-slate-100 border rounded px-3 py-1">เพิ่ม PO</button>
+          </div>
+          <div class="overflow-x-auto mt-3"><table class="text-sm w-full"><thead><tr><th class="text-left">ตำแหน่ง</th><th>PO</th><th>จำนวน</th><th>ราคาต่อคน</th><th></th></tr></thead>
+            <tbody><tr v-for="r in invoice.lines" :key="r.id" class="border-b"><td class="py-1"><input v-model.trim="r.name" @input="invoice.invalidate()" class="border rounded p-1 w-36"></td>
+              <td><select v-model="r.po" @change="invoice.invalidate()" class="border rounded p-1"><option v-for="p in invoice.purchaseOrders" :key="p.id" :value="p.id">{{ p.number || 'PO ใหม่' }}</option></select></td>
               <td><input type="number" min="0" step="1" v-model.number="r.qty" @input="invoice.invalidate()" class="border rounded w-16 p-1"></td>
               <td><input type="number" min="0" step="0.01" v-model.number="r.rate" @input="invoice.invalidate()" class="border rounded w-28 p-1"></td>
+              <td><button @click="invoice.removeLine(r.id)" class="text-red-700 underline">ลบ</button></td>
             </tr></tbody></table></div>
+          <div class="flex flex-wrap gap-2 mt-2">
+            <button v-for="p in invoice.purchaseOrders" :key="p.id" @click="invoice.addLine(p.id)" class="bg-slate-100 border rounded px-3 py-1">เพิ่มตำแหน่ง PO {{ p.number || 'ใหม่' }}</button>
+          </div>
           <h4 class="font-bold mt-4">จับคู่รหัสจุดรายกะ</h4>
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mt-2">
             <label v-for="s in invoice.slots" :key="s.code" class="text-xs border rounded p-2">
               {{ s.code }} · {{ s.label }}
               <select :value="invoice.slotId(s)" @change="invoice.mapping[s.code] = $event.target.value; invoice.invalidate()" class="block w-full border rounded p-1 mt-1">
-                <option v-for="r in invoice.lines" :key="r.id" :value="r.id">{{ r.name }} · {{ r.po }}</option>
+                <option value="" disabled>เลือกตำแหน่ง</option>
+                <option v-for="r in invoice.lines" :key="r.id" :value="r.id">{{ r.name }} · {{ invoice.poNumber(r.po) }}</option>
               </select>
             </label>
           </div>
@@ -2881,7 +2908,7 @@
   <script src="firebase-config.js"></script>
 
   <!-- Application Logic -->
-  <script src="invoice.js?v=2"></script>
-  <script src="app.js?v=invoice-1"></script>
+  <script src="invoice.js?v=3"></script>
+  <script src="app.js?v=invoice-2"></script>
 </body>
 </html>

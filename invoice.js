@@ -1,6 +1,6 @@
 // Monthly service billing. Contract quantities are independent of roster headcount.
 function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayNumber, groups,
-  codes, board, reductions, loadConfig, saveConfig, dataReady }) {
+  codes, board, reductions, shiftEnded, loadConfig, saveConfig, dataReady }) {
   const defaults = [
     ['siteManager','Site Manager','4900379026',1,41878],
     ['fireman','Security Fire Man','4900379026',2,41878],
@@ -17,7 +17,15 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     ['extraFire','Extra Fire Man','4900379027',1,41878],
     ['extraGuard','Extra Guard','4900379027',3,29690]
   ].map(([id,name,po,qty,rate]) => ({id,name,po,qty,rate}));
-  const poNames = {'4900379026':'PLT','4900377008':'MC','4900379027':'Fire Man / Guard'};
+  const defaultPos = [
+    {id:'4900379026',number:'4900379026',name:'PLT'},
+    {id:'4900377008',number:'4900377008',name:'MC'},
+    {id:'4900379027',number:'4900379027',name:'Fire Man / Guard'}
+  ];
+  const purchaseOrders = ref(defaultPos.map(p => ({...p})));
+  const poNumber = id => purchaseOrders.value.find(p => p.id === id)?.number || id;
+  let nextId = 0;
+  const newId = prefix => prefix + '-' + Date.now() + '-' + (++nextId);
   const lines = ref(defaults.map(x => ({...x})));
   const mapping = ref({});
   const confirmed = ref(false);
@@ -40,16 +48,40 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     })));
     return [...map.values()].sort((a,b) => a.code.localeCompare(b.code));
   });
-  const slotId = slot => mapping.value[slot.code] || slot.defaultId;
+  const slotId = slot => {
+    const id = Object.prototype.hasOwnProperty.call(mapping.value,slot.code) ? mapping.value[slot.code] : slot.defaultId;
+    return lines.value.some(l => l.id === id) ? id : '';
+  };
   const invalidate = () => { confirmed.value = false; saved.value = false; message.value = 'กรุณาบันทึกการตั้งค่าและตรวจการจับคู่จุดกับ PO'; };
   const markDirty = () => { saved.value = false; };
-  const isFinal = () => confirmed.value && saved.value && loaded.value && dataReady() && result.value.issues.length === 0;
+  function addPo() {
+    purchaseOrders.value.push({id:newId('po'),number:'',name:''});
+    invalidate();
+  }
+  function removePo(id) {
+    if (lines.value.some(l => l.po === id)) { message.value = 'กรุณาย้ายตำแหน่งออกจาก PO นี้ก่อน'; return; }
+    purchaseOrders.value = purchaseOrders.value.filter(p => p.id !== id);
+    invalidate();
+  }
+  function addLine(po) {
+    lines.value.push({id:newId('line'),name:'',po,qty:0,rate:0});
+    invalidate();
+  }
+  function removeLine(id) {
+    if (!window.confirm('ลบตำแหน่งนี้ออกจากสรุปวางบิล? กรุณาจับคู่รหัสจุดใหม่ก่อนบันทึก')) return;
+    lines.value = lines.value.filter(l => l.id !== id);
+    slots.value.forEach(s => { if (slotId(s) === id) mapping.value[s.code] = ''; });
+    invalidate();
+  }
+  const isFinal = () => confirmed.value && saved.value && loaded.value && dataReady() &&
+    result.value.issues.length === 0 && result.value.totals.pending === 0;
   function applyConfig(c) {
     if (!c || !Array.isArray(c.lines)) return;
-    lines.value = defaults.map(d => {
-      const x = c.lines.find(l => l.id === d.id);
-      return x ? {...d,qty:Math.max(0,Number(x.qty)||0),rate:Math.max(0,Number(x.rate)||0)} : {...d};
-    });
+    purchaseOrders.value = Array.isArray(c.purchaseOrders) && c.purchaseOrders.length
+      ? c.purchaseOrders.map(p => ({...p})) : defaultPos.map(p => ({...p}));
+    lines.value = c.lines.filter(l => l && l.id).map(l => ({
+      id:l.id,name:String(l.name || ''),po:l.po,qty:Math.max(0,Number(l.qty)||0),rate:Math.max(0,Number(l.rate)||0)
+    }));
     mapping.value = c.mapping && typeof c.mapping === 'object' ? {...c.mapping} : {};
     confirmed.value = c.confirmed === true;
     saved.value = true;
@@ -70,13 +102,18 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
   }
   async function save() {
     if (!loaded.value || busy.value) return;
+    const poValues = purchaseOrders.value.map(p => String(p.number || '').trim());
+    if (!poValues.length || !lines.value.length || poValues.some(p => !p) || new Set(poValues).size !== poValues.length ||
+      lines.value.some(l => !String(l.name || '').trim() || !purchaseOrders.value.some(p => p.id === l.po))) {
+      message.value = 'กรุณาระบุเลข PO ที่ไม่ซ้ำ ชื่อตำแหน่ง และ PO ของทุกตำแหน่ง'; return;
+    }
     if (lines.value.some(x => !Number.isFinite(Number(x.rate)) || Number(x.rate)<0 ||
       !Number.isInteger(Number(x.qty)) || Number(x.qty)<0)) {
       message.value = 'จำนวนและราคาต้องเป็นตัวเลขที่ถูกต้อง'; return;
     }
     busy.value = true;
     try {
-      await saveConfig(JSON.parse(JSON.stringify({lines:lines.value,mapping:mapping.value,confirmed:confirmed.value,note:note.value})));
+      await saveConfig(JSON.parse(JSON.stringify({lines:lines.value,purchaseOrders:purchaseOrders.value,mapping:mapping.value,confirmed:confirmed.value,note:note.value})));
       saved.value = true;
       message.value = 'บันทึกการตั้งค่าแล้ว';
     } catch (e) { message.value = 'บันทึกไม่สำเร็จ กรุณาลองอีกครั้ง'; }
@@ -84,7 +121,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
   }
   const round = n => Math.round((n + Number.EPSILON)*100)/100;
   const result = computed(() => {
-    const rows = new Map(lines.value.map(l => [l.id,{...l,planned:0,actual:0,missing:0,reduced:0,
+    const rows = new Map(lines.value.map(l => [l.id,{...l,planned:0,actual:0,missing:0,reduced:0,pending:0,
       denominator:0,dates:new Set(),details:[]}]));
     const issues = [];
     const daily = [];
@@ -92,7 +129,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
       const ctx = cycleContext(cycleId(d.date));
       if (!ctx) { issues.push('ไม่มีตาราง ' + d.dateString); return; }
       const idx = dayNumber(d.date.getFullYear(),d.date.getMonth(),d.date.getDate()) - ctx.startDayNum;
-      const day = {date:d.dateString,planned:0,actual:0,missing:0};
+      const day = {date:d.dateString,weekday:d.date.getDay(),planned:0,actual:0,missing:0,reduced:0,pending:0};
       ['D','N'].forEach(shift => {
         const b = board(d.date,d.dateString,shift,ctx.rows,idx);
         const byCode = new Map(b.slots.map(s => [s.dailywork,s]));
@@ -105,61 +142,74 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
           day.planned++;
           row.dates.add(d.dateString);
           if (removed.has(code)) {
-            row.reduced++; row.missing++; day.missing++;
-            row.details.push({date:d.dateString,shift,code,reason:'R'});
+            row.reduced++; day.reduced++;
+            row.details.push({date:d.dateString,shift,code,reason:'R · วางบิลเต็ม',status:'reduced'});
             return;
           }
           const s = byCode.get(code);
           if (s && ['regular','swapped_in','spare_in'].includes(s.kind)) { row.actual++; day.actual++; }
-          else {
+          else if (!shiftEnded(d.dateString,shift)) {
+            row.pending++; day.pending++;
+            row.details.push({date:d.dateString,shift,code,reason:'รอสรุปยอด',status:'pending'});
+          } else {
             row.missing++; day.missing++;
-            row.details.push({date:d.dateString,shift,code,reason:'ขาดจุด'});
+            row.details.push({date:d.dateString,shift,code,reason:'ขาดจุด',status:'missing'});
           }
         }));
       });
       daily.push(day);
     });
     const items = [...rows.values()].map(r => {
-      const denominator = r.dates.size;
-      if (Number(r.qty) > 0 && denominator === 0) issues.push('ยังไม่ได้จับคู่จุด: ' + r.name);
+      // ใช้จำนวนวันปฏิทินทั้งรอบ 23–22 เป็นตัวหารเดียวกันทุกตำแหน่ง
+      const denominator = days.value.length;
+      if (Number(r.qty) > 0 && r.dates.size === 0) issues.push('ยังไม่ได้จับคู่จุด: ' + r.name);
       const deduction = denominator ? round(Number(r.rate)*r.missing/denominator) : 0;
       const gross = round(Number(r.rate)*Number(r.qty));
-      return {...r,dates:undefined,denominator,gross,deduction,net:round(gross-deduction)};
+      return {...r,dates:undefined,denominator,gross,dailyRate:denominator ? Number(r.rate)/denominator : 0,
+        deduction,net:round(gross-deduction)};
     });
     const totals = items.reduce((a,r) => {
-      ['qty','planned','actual','missing','reduced','gross','deduction','net'].forEach(k => a[k] += Number(r[k]));
+      ['qty','planned','actual','missing','reduced','pending','gross','deduction','net'].forEach(k => a[k] += Number(r[k]));
       return a;
-    },{qty:0,planned:0,actual:0,missing:0,reduced:0,gross:0,deduction:0,net:0});
+    },{qty:0,planned:0,actual:0,missing:0,reduced:0,pending:0,gross:0,deduction:0,net:0});
     return {items,totals,daily,issues:[...new Set(issues)]};
   });
-  const poTotals = computed(() => Object.keys(poNames).map(po => {
+  const poTotals = computed(() => purchaseOrders.value.map(p => {
+    const po = p.id;
     const items = result.value.items.filter(r => r.po === po);
     const totals = items.reduce((a,r) => {
-      ['qty','planned','actual','missing','reduced','gross','deduction','net'].forEach(k => a[k] += Number(r[k]));
+      ['qty','planned','actual','missing','reduced','pending','gross','deduction','net'].forEach(k => a[k] += Number(r[k]));
       return a;
-    },{qty:0,planned:0,actual:0,missing:0,reduced:0,gross:0,deduction:0,net:0});
-    return {po,name:poNames[po],items,totals};
+    },{qty:0,planned:0,actual:0,missing:0,reduced:0,pending:0,gross:0,deduction:0,net:0});
+    return {po,number:p.number,name:p.name,items,totals};
   }));
+  const dayLabel = d => {
+    const weekdayPlan = Math.max(0,...result.value.daily.filter(x => x.weekday >= 1 && x.weekday <= 5).map(x => x.planned));
+    const weekend = d.weekday === 6 ? 'วันเสาร์' : d.weekday === 0 ? 'วันอาทิตย์' : '';
+    return weekend && d.planned < weekdayPlan ? `ลดจุด${weekend} เหลือ ${d.planned} จุด` : `ตามแผน ${d.planned} จุด`;
+  };
   const money = n => Number(n || 0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
   const escape = x => String(x ?? '').replace(/[&<>"']/g,c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const displayDate = s => String(s || '').split('-').reverse().join('/');
   const emailText = computed(() => {
-    const p = poTotals.value.map(x => `PO ${x.po} (${x.name}) จำนวน ${x.totals.qty} คน\nค่าบริการ ${money(x.totals.gross)} บาท\nลดหนี้ ${money(x.totals.deduction)} บาท\nยอดวางบิล ${money(x.totals.net)} บาท`).join('\n\n');
+    const p = poTotals.value.map(x => `PO ${x.number} (${x.name}) จำนวน ${x.totals.qty} คน\nค่าบริการ ${money(x.totals.gross)} บาท\nลดหนี้ ${money(x.totals.deduction)} บาท\nยอดวางบิล ${money(x.totals.net)} บาท`).join('\n\n');
     return `${!isFinal() ? 'ร่างสำหรับตรวจสอบ\n' : ''}เรื่อง ใบสรุปยอดวางบิล Continental Tyres\n\nเรียน ฝ่ายบัญชี\n\nขอให้ดำเนินการออกบิลค่าบริการรักษาความปลอดภัย รอบ ${days.value.length ? displayDate(days.value[0].dateString)+' ถึง '+displayDate(days.value[days.value.length-1].dateString) : '-'}\n\n${p}\n\nรวมยอดวางบิล ${money(result.value.totals.net)} บาท\n\nขอบคุณครับ`;
   });
   function reportRows() {
     const out = [['สรุปยอดวางบิล Continental Tyres'],['ช่วงวันที่',days.value.length ? displayDate(days.value[0].dateString) : '',days.value.length ? displayDate(days.value[days.value.length-1].dateString) : '']];
     if (!isFinal()) out.push(['ร่าง กรุณาตรวจการจับคู่ PO และความพร้อมข้อมูลก่อนใช้งาน']);
     poTotals.value.forEach(p => {
-      out.push([],['PO '+p.po,p.name],['ตำแหน่ง','จำนวนสัญญา','ราคาต่อคน','ค่าบริการ','วันทำงานต่อคน','จุดตามแผน','ปฏิบัติจริง','ขาดจุด','ลดจุด R','ลดหนี้','ยอดวางบิล']);
-      p.items.forEach(r => out.push([r.name,Number(r.qty),Number(r.rate),r.gross,r.denominator,r.planned,r.actual,r.missing,r.reduced,r.deduction,r.net]));
+      out.push([],['PO '+p.number,p.name],['ตำแหน่ง','จำนวนสัญญา','ราคาต่อคน','ค่าบริการ','จำนวนวันในรอบ','จุดตามแผน','ปฏิบัติจริง','ขาดจุด','ลดจุด R','ลดหนี้','ยอดวางบิล','รอสรุปยอด']);
+      p.items.forEach(r => out.push([r.name,Number(r.qty),Number(r.rate),r.gross,r.denominator,r.planned,r.actual,r.missing,r.reduced,r.deduction,r.net,r.pending]));
       const t=p.totals;
-      out.push(['รวม',t.qty,'',round(t.gross),'',t.planned,t.actual,t.missing,t.reduced,round(t.deduction),round(t.net)]);
+      out.push(['รวม',t.qty,'',round(t.gross),'',t.planned,t.actual,t.missing,t.reduced,round(t.deduction),round(t.net),t.pending]);
     });
     out.push([],['รายละเอียดขาดจุด'],['PO','ตำแหน่ง','วันที่','กะ','จุด','เหตุผล']);
-    result.value.items.forEach(r => r.details.forEach(d => out.push([r.po,r.name,displayDate(d.date),d.shift,d.code,d.reason])));
-    out.push([],['สรุปรายวัน'],['วันที่','จุดตามแผน','มีคนลงจุด','ขาดจุด']);
-    result.value.daily.forEach(d => out.push([displayDate(d.date),d.planned,d.actual,d.missing]));
+    result.value.items.forEach(r => r.details.forEach(d => out.push([poNumber(r.po),r.name,displayDate(d.date),d.shift,d.code,d.reason])));
+    out.push([],['สรุปรายวัน'],['วันที่','จุดตามแผน','มีคนลงจุด','ขาดจุด','R วางบิลเต็ม','รอสรุปยอด']);
+    result.value.daily.forEach(d => out.push([displayDate(d.date),d.planned,d.actual,d.missing,d.reduced,d.pending]));
+    out.push([],['วิธีคำนวณลดหนี้'],['ตำแหน่ง','ราคาต่อคน','จำนวนวันในรอบ','ราคาต่อวัน','ขาดจุดที่สรุปแล้ว','ลดหนี้']);
+    result.value.items.forEach(r => out.push([r.name,Number(r.rate),r.denominator,r.dailyRate,r.missing,r.deduction]));
     out.push([],['รวมค่าบริการ',round(result.value.totals.gross)],['รวมลดหนี้',round(result.value.totals.deduction)],['รวมยอดวางบิล',round(result.value.totals.net)]);
     return out;
   }
@@ -224,6 +274,6 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     try { await navigator.clipboard.writeText(emailText.value); message.value='คัดลอกข้อความแล้ว'; }
     catch (e) { message.value='คัดลอกข้อความอัตโนมัติไม่ได้ กรุณาเลือกข้อความในช่องอีเมล'; }
   }
-  return {lines,mapping,confirmed,message,loaded,busy,note,slots,slotId,invalidate,markDirty,isFinal,initialize,save,result,poTotals,poNames,money,
+  return {lines,purchaseOrders,poNumber,addPo,removePo,addLine,removeLine,mapping,confirmed,message,loaded,busy,note,slots,slotId,invalidate,markDirty,isFinal,initialize,save,result,poTotals,dayLabel,money,
     emailText,printReport,exportCsv,exportExcel,copyEmail,dataReady};
 }

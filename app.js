@@ -3429,6 +3429,7 @@ createApp({
       ref, computed, days: currentCycleDays, cycleContext: getCycleContext,
       cycleId: cycleIdForDate, dayNumber: utcDayNum, groups: getFixedSlotGroups,
       codes: DAILYWORK_CODES, board: buildDayShiftBoard, reductions: getDailyReductionCodes,
+      shiftEnded: (date, shift) => nowTick.value >= shiftEndMs(date, shift),
       dataReady: () => scheduleRowsReady.value && leaveRecordsReady.value && positionSwapsReady.value && spareArrivalsReady.value && dailyReductionsReady.value
         && (!CLOUD_ENABLED || !!fbDb),
       loadConfig: async () => {
