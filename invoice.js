@@ -252,11 +252,16 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
   let printFrame = null;
   function tableRows(section = '') {
     let inTable = false;
+    let moneyColumns = new Set();
     return reportRows(section).map(row => {
-      if (!row.length) inTable = false;
-      else if (['วันที่','ตำแหน่ง','PO'].includes(row[0])) inTable = true;
+      if (!row.length) { inTable = false; moneyColumns = new Set(); }
+      else if (['วันที่','ตำแหน่ง','PO'].includes(row[0])) {
+        inTable = true;
+        moneyColumns = new Set(row.map((v,i) => ['ราคาต่อคน','ค่าบริการ','ราคาต่อวัน','ลดหนี้','ยอดวางบิล'].includes(v) ? i : -1).filter(i => i >= 0));
+      }
       else if (row.length === 1 || String(row[0]).startsWith('PO ')) inTable = false;
-      return { row, inTable };
+      const totalMoney = String(row[0] ?? '').startsWith('รวม') && row.length === 2;
+      return { row, inTable, moneyColumns: new Set(moneyColumns), totalMoney };
     });
   }
   function cellTone(row, j, inTable, i) {
@@ -277,9 +282,10 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
   function printReport(section = '') {
     if (printFrame) { message.value = 'กรุณาปิดหน้าพิมพ์เดิมก่อน'; return; }
     const colors = ['FFFFFF','DCEAF7','DCEAF7','17365D','DDEBF7','FFFFFF','FCE8E6','FFF2CC','E2F0D9'];
-    const html = tableRows(section).map(({row,inTable},i) => '<tr class="'+(inTable ? 'data-row' : 'heading-row')+'">'+row.map((x,j) => {
+    const html = tableRows(section).map(({row,inTable,moneyColumns,totalMoney},i) => '<tr class="'+(inTable ? 'data-row' : 'heading-row')+'">'+row.map((x,j) => {
       const tone = cellTone(row,j,inTable,i);
-      return '<td style="background:#'+colors[tone]+';color:'+(tone === 3 ? '#fff' : '#172b42')+'">'+escape(x)+'</td>';
+      const formatted = typeof x === 'number' && (inTable && moneyColumns.has(j) || totalMoney && j === 1) ? money(x) : x;
+      return '<td style="background:#'+colors[tone]+';color:'+(tone === 3 ? '#fff' : '#172b42')+'">'+escape(formatted)+'</td>';
     }).join('')+'</tr>').join('');
     const frame = document.createElement('iframe');
     printFrame = frame;
@@ -328,13 +334,14 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     const enc = new TextEncoder();
     const xml = s => escape(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'');
     const column = n => { let s=''; for (n++;n;n=Math.floor((n-1)/26)) s=String.fromCharCode(65+(n-1)%26)+s; return s; };
-    const sheet = tableRows(section).map(({row,inTable},i) => '<row r="'+(i+1)+'">'+row.map((v,j) => {
+    const sheet = tableRows(section).map(({row,inTable,moneyColumns,totalMoney},i) => '<row r="'+(i+1)+'">'+row.map((v,j) => {
       const ref=column(j)+(i+1);
       const first = String(row[0] ?? '');
       const header = ['วันที่','ตำแหน่ง','PO'].includes(first);
       const total = first === 'รวม' || first.startsWith('รวม');
       const styleId = cellTone(row,j,inTable,i);
-      const style = ' s="'+styleId+'"';
+      const formattedStyle = typeof v === 'number' && (inTable && moneyColumns.has(j) || totalMoney && j === 1) ? styleId + 9 : styleId;
+      const style = ' s="'+formattedStyle+'"';
       return typeof v === 'number' && Number.isFinite(v)
         ? '<c r="'+ref+'"'+style+'><v>'+v+'</v></c>'
         : '<c r="'+ref+'"'+style+' t="inlineStr"><is><t xml:space="preserve">'+xml(v ?? '')+'</t></is></c>';
@@ -354,6 +361,13 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     files['xl/styles.xml'] = files['xl/styles.xml']
       .replace('<fills count="6">','<fills count="9">').replace('</fills>',extraFills+'</fills>')
       .replace('<cellXfs count="6">','<cellXfs count="9">').replace('</cellXfs>',extraXfs+'</cellXfs>');
+    const moneyStyles = [
+      [0,0,0],[0,2,1],[1,4,1],[2,3,0],[1,4,1],[0,5,1],[0,6,1],[0,7,1],[0,8,1]
+    ].map(([font,fill,border]) =>
+      '<xf numFmtId="4" fontId="'+font+'" fillId="'+fill+'" borderId="'+border+'" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>'
+    ).join('');
+    files['xl/styles.xml'] = files['xl/styles.xml']
+      .replace('<cellXfs count="9">','<cellXfs count="18">').replace('</cellXfs>',moneyStyles+'</cellXfs>');
     const crc32 = bytes => {
       let crc=0xffffffff;
       for (const b of bytes) { crc ^= b; for (let i=0;i<8;i++) crc=(crc>>>1)^((crc&1)?0xedb88320:0); }
