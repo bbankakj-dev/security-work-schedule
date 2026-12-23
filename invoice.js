@@ -135,7 +135,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
       const ctx = cycleContext(cycleId(d.date));
       if (!ctx) { issues.push('ไม่มีตาราง ' + d.dateString); return; }
       const idx = dayNumber(d.date.getFullYear(),d.date.getMonth(),d.date.getDate()) - ctx.startDayNum;
-      const day = {date:d.dateString,weekday:d.date.getDay(),planned:0,actual:0,missing:0,reduced:0,pending:0};
+      const day = {date:d.dateString,weekday:d.date.getDay(),planned:0,actual:0,missing:0,reduced:0,pending:0, breakdown:{}};
       ['D','N'].forEach(shift => {
         const b = board(d.date,d.dateString,shift,ctx.rows,idx);
         const byCode = new Map(b.slots.map(s => [s.dailywork,s]));
@@ -144,21 +144,23 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
           const id = slotId({code,defaultId:fallback(g.key,code)});
           const row = rows.get(id);
           if (!row) { issues.push('ยังไม่กำหนดประเภท ' + code); return; }
+          const cell = day.breakdown[id + ':' + shift] ||= {planned:0,actual:0,missing:0,reduced:0,pending:0};
+          cell.planned++;
           row.planned++;
           day.planned++;
           row.dates.add(d.dateString);
           if (removed.has(code)) {
-            row.reduced++; day.reduced++;
+            row.reduced++; day.reduced++; cell.reduced++;
             row.details.push({date:d.dateString,shift,code,reason:'R · วางบิลเต็ม',status:'reduced'});
             return;
           }
           const s = byCode.get(code);
-          if (s && ['regular','swapped_in','spare_in'].includes(s.kind)) { row.actual++; day.actual++; }
+          if (s && ['regular','swapped_in','spare_in'].includes(s.kind)) { row.actual++; day.actual++; cell.actual++; }
           else if (!shiftEnded(d.dateString,shift)) {
-            row.pending++; day.pending++;
+            row.pending++; day.pending++; cell.pending++;
             row.details.push({date:d.dateString,shift,code,reason:'รอสรุปยอด',status:'pending'});
           } else {
-            row.missing++; day.missing++;
+            row.missing++; day.missing++; cell.missing++;
             row.details.push({date:d.dateString,shift,code,reason:'ขาดจุด',status:'missing'});
           }
         }));
@@ -189,6 +191,19 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     },{qty:0,planned:0,actual:0,missing:0,reduced:0,pending:0,gross:0,deduction:0,net:0});
     return {po,number:p.number,name:p.name,items,totals};
   }));
+  const comparison = computed(() => {
+    const columns = lines.value.flatMap(l => ['D','N'].filter(shift =>
+      result.value.daily.some(d => d.breakdown[l.id+':'+shift]?.planned)
+    ).map(shift => ({id:l.id,name:l.name,shift})));
+    const rows = result.value.daily.map(d => {
+      const cells = columns.map(c => d.breakdown[c.id+':'+c.shift] || {planned:0,actual:0,missing:0,reduced:0,pending:0});
+      return {...d,cells};
+    });
+    const totals = columns.map((c,i) => rows.reduce((a,r) => {
+      Object.keys(a).forEach(k => a[k] += r.cells[i][k]); return a;
+    },{planned:0,actual:0,missing:0,reduced:0,pending:0}));
+    return {columns,rows,totals};
+  });
   const dayLabel = d => {
     const weekdayPlan = Math.max(0,...result.value.daily.filter(x => x.weekday >= 1 && x.weekday <= 5).map(x => x.planned));
     const weekend = d.weekday === 6 ? 'วันเสาร์' : d.weekday === 0 ? 'วันอาทิตย์' : '';
@@ -204,6 +219,12 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
   function reportRows(section = '') {
     const out = [['สรุปยอดวางบิล Continental Tyres'],['ช่วงวันที่',days.value.length ? displayDate(days.value[0].dateString) : '',days.value.length ? displayDate(days.value[days.value.length-1].dateString) : '']];
     if (!isFinal()) out.push(['ร่าง กรุณาตรวจการจับคู่ PO และความพร้อมข้อมูลก่อนใช้งาน']);
+    if (!section || section === 'comparison') {
+      const c = comparison.value;
+      out.push([],['5. สรุปยอดจริงเทียบสัญญา'],['วันที่',...c.columns.flatMap(x => [x.name+' '+x.shift+' ตามแผน',x.name+' '+x.shift+' จริง']), 'ตามแผนรวม','จริงรวม','ขาดจุด','R','รอสรุปยอด']);
+      c.rows.forEach(d => out.push([displayDate(d.date),...d.cells.flatMap(x => [x.planned,x.actual]),d.planned,d.actual,d.missing,d.reduced,d.pending]));
+      out.push(['รวม',...c.totals.flatMap(x => [x.planned,x.actual]),...['planned','actual','missing','reduced','pending'].map(k => result.value.totals[k])]);
+    }
     if (!section || section === 'daily') {
       out.push([],['1. ตรวจจุดรายวัน'],['วันที่','จุดตามแผน','มีคนลงจุด','ขาดจุด','R วางบิลเต็ม','รอสรุปยอด']);
       result.value.daily.forEach(d => out.push([displayDate(d.date),d.planned,d.actual,d.missing,d.reduced,d.pending]));
@@ -330,6 +351,6 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     try { await navigator.clipboard.writeText(emailText.value); message.value='คัดลอกข้อความแล้ว'; }
     catch (e) { message.value='คัดลอกข้อความอัตโนมัติไม่ได้ กรุณาเลือกข้อความในช่องอีเมล'; }
   }
-  return {lines,purchaseOrders,poNumber,addPo,removePo,addLine,removeLine,mapping,confirmed,saved,message,loaded,busy,note,slots,slotId,invalidate,markDirty,isFinal,initialize,save,result,poTotals,dayLabel,money,
+  return {lines,purchaseOrders,poNumber,addPo,removePo,addLine,removeLine,mapping,confirmed,saved,message,loaded,busy,note,slots,slotId,invalidate,markDirty,isFinal,initialize,save,result,poTotals,comparison,dayLabel,money,
     emailText,printReport,exportCsv,exportExcel,copyEmail,dataReady};
 }

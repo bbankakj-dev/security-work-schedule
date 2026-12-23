@@ -1750,6 +1750,34 @@
         <p class="text-sm text-slate-600">จำนวนตามสัญญา {{ invoice.result.totals.qty }} คน · จุดตามแผนในรอบ {{ invoice.result.totals.planned }} จุด-วัน/กะ · ปฏิบัติจริง {{ invoice.result.totals.actual }} · ขาด {{ invoice.result.totals.missing }} · ลดจุด R {{ invoice.result.totals.reduced }} · รอสรุปยอด {{ invoice.result.totals.pending }}</p>
         <p class="text-xs text-slate-600">ยอดปฏิบัติอ้างอิงตารางเวร การสลับจุด และสแปร์ที่ลงจุดแล้ว จุด R วางบิลเต็ม กะที่ยังไม่สิ้นสุดรอสรุปยอดและยังไม่ลดหนี้ กรุณาตรวจเทียบใบลงชื่อก่อนส่งบัญชี</p>
         <details class="bg-white rounded-xl border border-slate-200 p-4">
+          <summary class="font-bold cursor-pointer">5. สรุปยอดจริงเทียบสัญญา</summary>
+          <div class="flex justify-end gap-2 my-2">
+            <button @click="invoice.exportExcel('comparison')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 5</button>
+            <button @click="invoice.printReport('comparison')" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์หัวข้อ 5</button>
+          </div>
+          <p class="text-xs text-slate-600 my-2">แต่ละตำแหน่งแสดงตามแผนและปฏิบัติจริงแยก D/N รวมการสลับจุดและสแปร์แล้ว จุด R และรอสรุปยอดแสดงแยกจากยอดจริง</p>
+          <div class="overflow-x-auto">
+            <table class="text-xs border-collapse whitespace-nowrap text-center">
+              <thead class="bg-sky-100">
+                <tr><th rowspan="2" class="border p-2">วันที่</th>
+                  <th v-for="c in invoice.comparison.columns" :key="c.id+c.shift" colspan="2" class="border p-2">{{ c.name }} · {{ c.shift }}</th>
+                  <th v-for="h in ['ตามแผนรวม','จริงรวม','ขาดจุด','R','รอสรุปยอด']" :key="h" rowspan="2" class="border p-2">{{ h }}</th>
+                </tr>
+                <tr><template v-for="c in invoice.comparison.columns" :key="c.id+c.shift"><th class="border p-1">แผน</th><th class="border p-1">จริง</th></template></tr>
+              </thead>
+              <tbody><tr v-for="d in invoice.comparison.rows" :key="d.date">
+                <td class="border p-2">{{ formatDisplayDate(d.date) }}</td>
+                <template v-for="(c,i) in d.cells" :key="i"><td class="border p-1">{{ c.planned }}</td><td class="border p-1" :class="c.missing ? 'bg-amber-100' : ''">{{ c.actual }}</td></template>
+                <td v-for="k in ['planned','actual','missing','reduced','pending']" :key="k" class="border p-1">{{ d[k] }}</td>
+              </tr></tbody>
+              <tfoot class="bg-sky-100 font-bold"><tr><td class="border p-2">รวม</td>
+                <template v-for="(c,i) in invoice.comparison.totals" :key="i"><td class="border p-1">{{ c.planned }}</td><td class="border p-1">{{ c.actual }}</td></template>
+                <td v-for="k in ['planned','actual','missing','reduced','pending']" :key="k" class="border p-1">{{ invoice.result.totals[k] }}</td>
+              </tr></tfoot>
+            </table>
+          </div>
+        </details>
+        <details class="bg-white rounded-xl border border-slate-200 p-4">
           <summary class="font-bold cursor-pointer">1. ตรวจจุดรายวัน</summary>
           <div class="flex justify-end gap-2 my-2">
             <button @click="invoice.exportExcel('daily')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 1</button>
@@ -2965,7 +2993,7 @@
   <script src="firebase-config.js"></script>
 
   <!-- Application Logic -->
-  <script src="invoice.js?v=7"></script>
+  <script src="invoice.js?v=8"></script>
   <script src="app.js?v=schedule-shortages-1"></script>
 </body>
 </html>
