@@ -218,7 +218,6 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
   });
   function reportRows(section = '') {
     const out = [['สรุปยอดวางบิล Continental Tyres'],['ช่วงวันที่',days.value.length ? displayDate(days.value[0].dateString) : '',days.value.length ? displayDate(days.value[days.value.length-1].dateString) : '']];
-    if (!isFinal()) out.push(['ร่าง กรุณาตรวจการจับคู่ PO และความพร้อมข้อมูลก่อนใช้งาน']);
     if (!section || section === 'comparison') {
       const c = comparison.value;
       out.push([],['1. สรุปยอดจริงเทียบสัญญา'],['วันที่',...c.columns.flatMap(x => [x.name+' '+x.shift+' ตามแผน',x.name+' '+x.shift+' จริง']), 'ตามแผนรวม','จริงรวม','ขาดจุด','R','รอสรุปยอด']);
@@ -260,9 +259,28 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
       return { row, inTable };
     });
   }
+  function cellTone(row, j, inTable, i) {
+    const first = String(row[0] ?? '');
+    if (first.startsWith('รวม')) return 4;
+    if (['วันที่','ตำแหน่ง','PO'].includes(first)) return 2;
+    if (!inTable) return 3;
+    const value = String(row[j] ?? '');
+    if (value.includes('ขาดจุด') && !value.includes('ที่สรุป')) return 6;
+    if (value.includes('R ·') || value === 'R') return 7;
+    const date = first.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (date) {
+      const day = new Date(+date[3], +date[2]-1, +date[1]).getDay();
+      if (day === 0 || day === 6) return 8;
+    }
+    return i % 2 ? 1 : 5;
+  }
   function printReport(section = '') {
     if (printFrame) { message.value = 'กรุณาปิดหน้าพิมพ์เดิมก่อน'; return; }
-    const html = tableRows(section).map(({row,inTable}) => '<tr class="'+(inTable ? 'data-row' : 'heading-row')+'">'+row.map(x => '<td>'+escape(x)+'</td>').join('')+'</tr>').join('');
+    const colors = ['FFFFFF','DCEAF7','DCEAF7','17365D','DDEBF7','FFFFFF','FCE8E6','FFF2CC','E2F0D9'];
+    const html = tableRows(section).map(({row,inTable},i) => '<tr class="'+(inTable ? 'data-row' : 'heading-row')+'">'+row.map((x,j) => {
+      const tone = cellTone(row,j,inTable,i);
+      return '<td style="background:#'+colors[tone]+';color:'+(tone === 3 ? '#fff' : '#172b42')+'">'+escape(x)+'</td>';
+    }).join('')+'</tr>').join('');
     const frame = document.createElement('iframe');
     printFrame = frame;
     frame.title = 'สรุปยอดวางบิลสำหรับพิมพ์';
@@ -288,7 +306,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
         message.value = 'เปิดหน้าพิมพ์ไม่ได้ กรุณาลองอีกครั้ง';
       }
     };
-    frame.srcdoc = '<!doctype html><html lang="th"><meta charset="utf-8"><title>สรุปยอดวางบิล</title><style>body{font:12px Arial,sans-serif}table{border-collapse:collapse;width:100%}td{border:0;padding:5px}.data-row td{border:1px solid #bbb}.heading-row{font-weight:bold}tr{break-inside:avoid} @page{size:A4 landscape;margin:10mm}</style><body><table>'+html+'</table></body></html>';
+    frame.srcdoc = '<!doctype html><html lang="th"><meta charset="utf-8"><title>สรุปยอดวางบิล</title><style>*{print-color-adjust:exact;-webkit-print-color-adjust:exact}body{font:12px Arial,sans-serif}table{border-collapse:collapse;width:100%}td{border:0;padding:5px}.data-row td{border:1px solid #bbb}.heading-row{font-weight:bold}tr{break-inside:avoid} @page{size:A4 landscape;margin:10mm}</style><body><table>'+html+'</table></body></html>';
     document.body.appendChild(frame);
   }
   function exportCsv(section = '') {
@@ -315,7 +333,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
       const first = String(row[0] ?? '');
       const header = ['วันที่','ตำแหน่ง','PO'].includes(first);
       const total = first === 'รวม' || first.startsWith('รวม');
-      const styleId = total ? 4 : header ? 2 : !inTable ? 3 : i % 2 ? 1 : 5;
+      const styleId = cellTone(row,j,inTable,i);
       const style = ' s="'+styleId+'"';
       return typeof v === 'number' && Number.isFinite(v)
         ? '<c r="'+ref+'"'+style+'><v>'+v+'</v></c>'
@@ -329,6 +347,13 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
       'xl/styles.xml':"<?xml version=\"1.0\" encoding=\"UTF-8\"?><styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><fonts count=\"3\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><color rgb=\"FFFFFFFF\"/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts><fills count=\"6\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFDCEAF7\"/><bgColor indexed=\"64\"/></patternFill></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF17365D\"/><bgColor indexed=\"64\"/></patternFill></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFDDEBF7\"/><bgColor indexed=\"64\"/></patternFill></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFFFFFFF\"/><bgColor indexed=\"64\"/></patternFill></fill></fills><borders count=\"2\"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style=\"thin\"><color rgb=\"FFB8C8D8\"/></left><right style=\"thin\"><color rgb=\"FFB8C8D8\"/></right><top style=\"thin\"><color rgb=\"FFB8C8D8\"/></top><bottom style=\"thin\"><color rgb=\"FFB8C8D8\"/></bottom><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"6\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\"/><xf numFmtId=\"0\" fontId=\"0\" fillId=\"2\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"4\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\"/><xf numFmtId=\"0\" fontId=\"2\" fillId=\"3\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"4\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\"/><xf numFmtId=\"0\" fontId=\"0\" fillId=\"5\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\"/></cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>",
       'xl/worksheets/sheet1.xml':'<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView showGridLines="0" workbookViewId="0"/></sheetViews><cols><col min="1" max="1" width="29" customWidth="1"/><col min="2" max="12" width="18" customWidth="1"/></cols><sheetData>'+sheet+'</sheetData></worksheet>'
     };
+    const extraFills = ['FCE8E6','FFF2CC','E2F0D9'].map(color =>
+      '<fill><patternFill patternType="solid"><fgColor rgb="FF'+color+'"/><bgColor indexed="64"/></patternFill></fill>').join('');
+    const extraXfs = [6,7,8].map(fill =>
+      '<xf numFmtId="0" fontId="0" fillId="'+fill+'" borderId="1" xfId="0" applyFill="1" applyBorder="1"/>').join('');
+    files['xl/styles.xml'] = files['xl/styles.xml']
+      .replace('<fills count="6">','<fills count="9">').replace('</fills>',extraFills+'</fills>')
+      .replace('<cellXfs count="6">','<cellXfs count="9">').replace('</cellXfs>',extraXfs+'</cellXfs>');
     const crc32 = bytes => {
       let crc=0xffffffff;
       for (const b of bytes) { crc ^= b; for (let i=0;i<8;i++) crc=(crc>>>1)^((crc&1)?0xedb88320:0); }

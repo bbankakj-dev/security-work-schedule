@@ -1749,8 +1749,8 @@
         </div>
         <p class="text-sm text-slate-600">จำนวนตามสัญญา {{ invoice.result.totals.qty }} คน · จุดตามแผนในรอบ {{ invoice.result.totals.planned }} จุด-วัน/กะ · ปฏิบัติจริง {{ invoice.result.totals.actual }} · ขาด {{ invoice.result.totals.missing }} · ลดจุด R {{ invoice.result.totals.reduced }} · รอสรุปยอด {{ invoice.result.totals.pending }}</p>
         <p class="text-xs text-slate-600">ยอดปฏิบัติอ้างอิงตารางเวร การสลับจุด และสแปร์ที่ลงจุดแล้ว จุด R วางบิลเต็ม กะที่ยังไม่สิ้นสุดรอสรุปยอดและยังไม่ลดหนี้ กรุณาตรวจเทียบใบลงชื่อก่อนส่งบัญชี</p>
-        <details class="bg-white rounded-xl border border-slate-200 p-4">
-          <summary class="font-bold cursor-pointer">1. สรุปยอดจริงเทียบสัญญา</summary>
+        <details class="bg-sky-50 rounded-xl border border-sky-300 p-4">
+          <summary class="font-bold cursor-pointer text-sky-900">1. สรุปยอดจริงเทียบสัญญา</summary>
           <div class="flex justify-end gap-2 my-2">
             <button @click="invoice.exportExcel('comparison')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 1</button>
             <button @click="invoice.printReport('comparison')" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์หัวข้อ 1</button>
@@ -1777,8 +1777,8 @@
             </table>
           </div>
         </details>
-        <details class="bg-white rounded-xl border border-slate-200 p-4">
-          <summary class="font-bold cursor-pointer">2. ตรวจจุดรายวัน</summary>
+        <details class="bg-emerald-50 rounded-xl border border-emerald-300 p-4">
+          <summary class="font-bold cursor-pointer text-emerald-900">2. ตรวจจุดรายวัน</summary>
           <div class="flex justify-end gap-2 my-2">
             <button @click="invoice.exportExcel('daily')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 2</button>
             <button @click="invoice.printReport('daily')" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์หัวข้อ 2</button>
@@ -1789,7 +1789,7 @@
           </div>
         </details>
         <div class="flex flex-wrap justify-between items-center gap-2">
-          <h3 class="font-bold">3. สรุปยอดวางบิลแยก PO</h3>
+          <h3 class="font-bold text-indigo-900 bg-indigo-100 rounded-lg px-3 py-2">3. สรุปยอดวางบิลแยก PO</h3>
           <div class="flex gap-2">
             <button @click="invoice.exportExcel('po')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 3</button>
             <button @click="invoice.printReport('po')" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์หัวข้อ 3</button>
@@ -1816,8 +1816,8 @@
           </div>
         </div>
         <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-4 font-bold">รวมยอดวางบิล {{ invoice.money(invoice.result.totals.net) }} บาท · ลดหนี้ {{ invoice.money(invoice.result.totals.deduction) }} บาท</div>
-        <details class="bg-white rounded-xl border border-slate-200 p-4">
-          <summary class="font-bold cursor-pointer">4. วิธีคำนวณลดหนี้รายตำแหน่ง</summary>
+        <details class="bg-violet-50 rounded-xl border border-violet-300 p-4">
+          <summary class="font-bold cursor-pointer text-violet-900">4. วิธีคำนวณลดหนี้รายตำแหน่ง</summary>
           <div class="flex justify-end gap-2 my-2">
             <button @click="invoice.exportExcel('formula')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 4</button>
             <button @click="invoice.printReport('formula')" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์หัวข้อ 4</button>
@@ -1833,8 +1833,8 @@
           </div>
           <p class="text-xs text-slate-500 mt-2">คำนวณด้วยราคาต่อวันเต็มก่อนปัดยอดลดหนี้เป็นทศนิยม 2 ตำแหน่ง</p>
         </details>
-        <details class="bg-white rounded-xl border border-slate-200 p-4">
-          <summary class="font-bold cursor-pointer">5. รายละเอียดจุดขาดและลดจุด</summary>
+        <details class="bg-amber-50 rounded-xl border border-amber-300 p-4">
+          <summary class="font-bold cursor-pointer text-amber-900">5. รายละเอียดจุดขาดและลดจุด</summary>
           <div class="flex justify-end gap-2 my-2">
             <button @click="invoice.exportExcel('shortages')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 5</button>
             <button @click="invoice.printReport('shortages')" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์หัวข้อ 5</button>
@@ -2993,7 +2993,7 @@
   <script src="firebase-config.js"></script>
 
   <!-- Application Logic -->
-  <script src="invoice.js?v=9"></script>
+  <script src="invoice.js?v=10"></script>
   <script src="app.js?v=schedule-shortages-1"></script>
 </body>
 </html>
