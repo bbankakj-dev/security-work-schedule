@@ -221,16 +221,16 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     if (!isFinal()) out.push(['ร่าง กรุณาตรวจการจับคู่ PO และความพร้อมข้อมูลก่อนใช้งาน']);
     if (!section || section === 'comparison') {
       const c = comparison.value;
-      out.push([],['5. สรุปยอดจริงเทียบสัญญา'],['วันที่',...c.columns.flatMap(x => [x.name+' '+x.shift+' ตามแผน',x.name+' '+x.shift+' จริง']), 'ตามแผนรวม','จริงรวม','ขาดจุด','R','รอสรุปยอด']);
+      out.push([],['1. สรุปยอดจริงเทียบสัญญา'],['วันที่',...c.columns.flatMap(x => [x.name+' '+x.shift+' ตามแผน',x.name+' '+x.shift+' จริง']), 'ตามแผนรวม','จริงรวม','ขาดจุด','R','รอสรุปยอด']);
       c.rows.forEach(d => out.push([displayDate(d.date),...d.cells.flatMap(x => [x.planned,x.actual]),d.planned,d.actual,d.missing,d.reduced,d.pending]));
       out.push(['รวม',...c.totals.flatMap(x => [x.planned,x.actual]),...['planned','actual','missing','reduced','pending'].map(k => result.value.totals[k])]);
     }
     if (!section || section === 'daily') {
-      out.push([],['1. ตรวจจุดรายวัน'],['วันที่','จุดตามแผน','มีคนลงจุด','ขาดจุด','R วางบิลเต็ม','รอสรุปยอด']);
+      out.push([],['2. ตรวจจุดรายวัน'],['วันที่','จุดตามแผน','มีคนลงจุด','ขาดจุด','R วางบิลเต็ม','รอสรุปยอด']);
       result.value.daily.forEach(d => out.push([displayDate(d.date),d.planned,d.actual,d.missing,d.reduced,d.pending]));
     }
     if (!section || section === 'po' || section.startsWith('po:')) {
-      out.push([],['2. สรุปยอดวางบิลแยก PO']);
+      out.push([],['3. สรุปยอดวางบิลแยก PO']);
       const selected = section.startsWith('po:') ? poTotals.value.filter(p => p.po === section.slice(3)) : poTotals.value;
       selected.forEach(p => {
         out.push([],['PO '+p.number,p.name],['ตำแหน่ง','จำนวนสัญญา','ราคาต่อคน','ค่าบริการ','จำนวนวันในรอบ','จุดตามแผน','ปฏิบัติจริง','ขาดจุด','ลดจุด R','ลดหนี้','ยอดวางบิล','รอสรุปยอด']);
@@ -241,11 +241,11 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
       if (!section || section === 'po') out.push([],['รวมค่าบริการ',round(result.value.totals.gross)],['รวมลดหนี้',round(result.value.totals.deduction)],['รวมยอดวางบิล',round(result.value.totals.net)]);
     }
     if (!section || section === 'formula') {
-      out.push([],['3. วิธีคำนวณลดหนี้'],['ตำแหน่ง','ราคาต่อคน','จำนวนวันในรอบ','ราคาต่อวัน','ขาดจุดที่สรุปแล้ว','ลดหนี้']);
+      out.push([],['4. วิธีคำนวณลดหนี้'],['ตำแหน่ง','ราคาต่อคน','จำนวนวันในรอบ','ราคาต่อวัน','ขาดจุดที่สรุปแล้ว','ลดหนี้']);
       result.value.items.forEach(r => out.push([r.name,Number(r.rate),r.denominator,r.dailyRate,r.missing,r.deduction]));
     }
     if (!section || section === 'shortages') {
-      out.push([],['4. รายละเอียดขาดจุดและลดจุด'],['PO','ตำแหน่ง','วันที่','กะ','จุด','เหตุผล']);
+      out.push([],['5. รายละเอียดขาดจุดและลดจุด'],['PO','ตำแหน่ง','วันที่','กะ','จุด','เหตุผล']);
       result.value.items.forEach(r => r.details.forEach(d => out.push([poNumber(r.po),r.name,displayDate(d.date),d.shift,d.code,d.reason])));
     }
     return out;
@@ -312,7 +312,11 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     const column = n => { let s=''; for (n++;n;n=Math.floor((n-1)/26)) s=String.fromCharCode(65+(n-1)%26)+s; return s; };
     const sheet = tableRows(section).map(({row,inTable},i) => '<row r="'+(i+1)+'">'+row.map((v,j) => {
       const ref=column(j)+(i+1);
-      const style=inTable ? ' s="1"' : '';
+      const first = String(row[0] ?? '');
+      const header = ['วันที่','ตำแหน่ง','PO'].includes(first);
+      const total = first === 'รวม' || first.startsWith('รวม');
+      const styleId = total ? 4 : header ? 2 : !inTable ? 3 : i % 2 ? 1 : 5;
+      const style = ' s="'+styleId+'"';
       return typeof v === 'number' && Number.isFinite(v)
         ? '<c r="'+ref+'"'+style+'><v>'+v+'</v></c>'
         : '<c r="'+ref+'"'+style+' t="inlineStr"><is><t xml:space="preserve">'+xml(v ?? '')+'</t></is></c>';
@@ -322,7 +326,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
       '_rels/.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
       'xl/workbook.xml':'<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Billing" sheetId="1" r:id="rId1"/></sheets></workbook>',
       'xl/_rels/workbook.xml.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
-      'xl/styles.xml':'<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
+      'xl/styles.xml':"<?xml version=\"1.0\" encoding=\"UTF-8\"?><styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><fonts count=\"3\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><color rgb=\"FFFFFFFF\"/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts><fills count=\"6\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFDCEAF7\"/><bgColor indexed=\"64\"/></patternFill></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF17365D\"/><bgColor indexed=\"64\"/></patternFill></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFDDEBF7\"/><bgColor indexed=\"64\"/></patternFill></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFFFFFFF\"/><bgColor indexed=\"64\"/></patternFill></fill></fills><borders count=\"2\"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style=\"thin\"><color rgb=\"FFB8C8D8\"/></left><right style=\"thin\"><color rgb=\"FFB8C8D8\"/></right><top style=\"thin\"><color rgb=\"FFB8C8D8\"/></top><bottom style=\"thin\"><color rgb=\"FFB8C8D8\"/></bottom><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"6\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\"/><xf numFmtId=\"0\" fontId=\"0\" fillId=\"2\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"4\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\"/><xf numFmtId=\"0\" fontId=\"2\" fillId=\"3\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"4\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\"/><xf numFmtId=\"0\" fontId=\"0\" fillId=\"5\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\"/></cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>",
       'xl/worksheets/sheet1.xml':'<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView showGridLines="0" workbookViewId="0"/></sheetViews><cols><col min="1" max="1" width="29" customWidth="1"/><col min="2" max="12" width="18" customWidth="1"/></cols><sheetData>'+sheet+'</sheetData></worksheet>'
     };
     const crc32 = bytes => {
