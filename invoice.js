@@ -230,9 +230,18 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     return out;
   }
   let printFrame = null;
+  function tableRows(section = '') {
+    let inTable = false;
+    return reportRows(section).map(row => {
+      if (!row.length) inTable = false;
+      else if (['วันที่','ตำแหน่ง','PO'].includes(row[0])) inTable = true;
+      else if (row.length === 1 || String(row[0]).startsWith('PO ')) inTable = false;
+      return { row, inTable };
+    });
+  }
   function printReport(section = '') {
     if (printFrame) { message.value = 'กรุณาปิดหน้าพิมพ์เดิมก่อน'; return; }
-    const html = reportRows(section).map(row => '<tr>'+row.map(x => '<td>'+escape(x)+'</td>').join('')+'</tr>').join('');
+    const html = tableRows(section).map(({row,inTable}) => '<tr class="'+(inTable ? 'data-row' : 'heading-row')+'">'+row.map(x => '<td>'+escape(x)+'</td>').join('')+'</tr>').join('');
     const frame = document.createElement('iframe');
     printFrame = frame;
     frame.title = 'สรุปยอดวางบิลสำหรับพิมพ์';
@@ -258,7 +267,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
         message.value = 'เปิดหน้าพิมพ์ไม่ได้ กรุณาลองอีกครั้ง';
       }
     };
-    frame.srcdoc = '<!doctype html><html lang="th"><meta charset="utf-8"><title>สรุปยอดวางบิล</title><style>body{font:12px Arial,sans-serif}table{border-collapse:collapse;width:100%}td{border:1px solid #bbb;padding:5px}tr{break-inside:avoid} @page{size:A4 landscape;margin:10mm}</style><body><table>'+html+'</table></body></html>';
+    frame.srcdoc = '<!doctype html><html lang="th"><meta charset="utf-8"><title>สรุปยอดวางบิล</title><style>body{font:12px Arial,sans-serif}table{border-collapse:collapse;width:100%}td{border:0;padding:5px}.data-row td{border:1px solid #bbb}.heading-row{font-weight:bold}tr{break-inside:avoid} @page{size:A4 landscape;margin:10mm}</style><body><table>'+html+'</table></body></html>';
     document.body.appendChild(frame);
   }
   function exportCsv(section = '') {
@@ -280,18 +289,20 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     const enc = new TextEncoder();
     const xml = s => escape(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'');
     const column = n => { let s=''; for (n++;n;n=Math.floor((n-1)/26)) s=String.fromCharCode(65+(n-1)%26)+s; return s; };
-    const sheet = reportRows(section).map((row,i) => '<row r="'+(i+1)+'">'+row.map((v,j) => {
+    const sheet = tableRows(section).map(({row,inTable},i) => '<row r="'+(i+1)+'">'+row.map((v,j) => {
       const ref=column(j)+(i+1);
+      const style=inTable ? ' s="1"' : '';
       return typeof v === 'number' && Number.isFinite(v)
-        ? '<c r="'+ref+'"><v>'+v+'</v></c>'
-        : '<c r="'+ref+'" t="inlineStr"><is><t xml:space="preserve">'+xml(v ?? '')+'</t></is></c>';
+        ? '<c r="'+ref+'"'+style+'><v>'+v+'</v></c>'
+        : '<c r="'+ref+'"'+style+' t="inlineStr"><is><t xml:space="preserve">'+xml(v ?? '')+'</t></is></c>';
     }).join('')+'</row>').join('');
     const files = {
       '[Content_Types].xml':'<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
       '_rels/.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
       'xl/workbook.xml':'<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Billing" sheetId="1" r:id="rId1"/></sheets></workbook>',
-      'xl/_rels/workbook.xml.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
-      'xl/worksheets/sheet1.xml':'<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="1" width="29" customWidth="1"/><col min="2" max="11" width="18" customWidth="1"/></cols><sheetData>'+sheet+'</sheetData></worksheet>'
+      'xl/_rels/workbook.xml.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
+      'xl/styles.xml':'<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
+      'xl/worksheets/sheet1.xml':'<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView showGridLines="0" workbookViewId="0"/></sheetViews><cols><col min="1" max="1" width="29" customWidth="1"/><col min="2" max="12" width="18" customWidth="1"/></cols><sheetData>'+sheet+'</sheetData></worksheet>'
     };
     const crc32 = bytes => {
       let crc=0xffffffff;
