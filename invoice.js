@@ -201,28 +201,38 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     const p = poTotals.value.map(x => `PO ${x.number} (${x.name}) จำนวน ${x.totals.qty} คน\nค่าบริการ ${money(x.totals.gross)} บาท\nลดหนี้ ${money(x.totals.deduction)} บาท\nยอดวางบิล ${money(x.totals.net)} บาท`).join('\n\n');
     return `${!isFinal() ? 'ร่างสำหรับตรวจสอบ\n' : ''}เรื่อง ใบสรุปยอดวางบิล Continental Tyres\n\nเรียน ฝ่ายบัญชี\n\nขอให้ดำเนินการออกบิลค่าบริการรักษาความปลอดภัย รอบ ${days.value.length ? displayDate(days.value[0].dateString)+' ถึง '+displayDate(days.value[days.value.length-1].dateString) : '-'}\n\n${p}\n\nรวมยอดวางบิล ${money(result.value.totals.net)} บาท\n\nขอบคุณครับ`;
   });
-  function reportRows() {
+  function reportRows(section = '') {
     const out = [['สรุปยอดวางบิล Continental Tyres'],['ช่วงวันที่',days.value.length ? displayDate(days.value[0].dateString) : '',days.value.length ? displayDate(days.value[days.value.length-1].dateString) : '']];
     if (!isFinal()) out.push(['ร่าง กรุณาตรวจการจับคู่ PO และความพร้อมข้อมูลก่อนใช้งาน']);
-    poTotals.value.forEach(p => {
-      out.push([],['PO '+p.number,p.name],['ตำแหน่ง','จำนวนสัญญา','ราคาต่อคน','ค่าบริการ','จำนวนวันในรอบ','จุดตามแผน','ปฏิบัติจริง','ขาดจุด','ลดจุด R','ลดหนี้','ยอดวางบิล','รอสรุปยอด']);
-      p.items.forEach(r => out.push([r.name,Number(r.qty),Number(r.rate),r.gross,r.denominator,r.planned,r.actual,r.missing,r.reduced,r.deduction,r.net,r.pending]));
-      const t=p.totals;
-      out.push(['รวม',t.qty,'',round(t.gross),'',t.planned,t.actual,t.missing,t.reduced,round(t.deduction),round(t.net),t.pending]);
-    });
-    out.push([],['รายละเอียดขาดจุด'],['PO','ตำแหน่ง','วันที่','กะ','จุด','เหตุผล']);
-    result.value.items.forEach(r => r.details.forEach(d => out.push([poNumber(r.po),r.name,displayDate(d.date),d.shift,d.code,d.reason])));
-    out.push([],['สรุปรายวัน'],['วันที่','จุดตามแผน','มีคนลงจุด','ขาดจุด','R วางบิลเต็ม','รอสรุปยอด']);
-    result.value.daily.forEach(d => out.push([displayDate(d.date),d.planned,d.actual,d.missing,d.reduced,d.pending]));
-    out.push([],['วิธีคำนวณลดหนี้'],['ตำแหน่ง','ราคาต่อคน','จำนวนวันในรอบ','ราคาต่อวัน','ขาดจุดที่สรุปแล้ว','ลดหนี้']);
-    result.value.items.forEach(r => out.push([r.name,Number(r.rate),r.denominator,r.dailyRate,r.missing,r.deduction]));
-    out.push([],['รวมค่าบริการ',round(result.value.totals.gross)],['รวมลดหนี้',round(result.value.totals.deduction)],['รวมยอดวางบิล',round(result.value.totals.net)]);
+    if (!section || section === 'daily') {
+      out.push([],['1. ตรวจจุดรายวัน'],['วันที่','จุดตามแผน','มีคนลงจุด','ขาดจุด','R วางบิลเต็ม','รอสรุปยอด']);
+      result.value.daily.forEach(d => out.push([displayDate(d.date),d.planned,d.actual,d.missing,d.reduced,d.pending]));
+    }
+    if (!section || section === 'po' || section.startsWith('po:')) {
+      out.push([],['2. สรุปยอดวางบิลแยก PO']);
+      const selected = section.startsWith('po:') ? poTotals.value.filter(p => p.po === section.slice(3)) : poTotals.value;
+      selected.forEach(p => {
+        out.push([],['PO '+p.number,p.name],['ตำแหน่ง','จำนวนสัญญา','ราคาต่อคน','ค่าบริการ','จำนวนวันในรอบ','จุดตามแผน','ปฏิบัติจริง','ขาดจุด','ลดจุด R','ลดหนี้','ยอดวางบิล','รอสรุปยอด']);
+        p.items.forEach(r => out.push([r.name,Number(r.qty),Number(r.rate),r.gross,r.denominator,r.planned,r.actual,r.missing,r.reduced,r.deduction,r.net,r.pending]));
+        const t=p.totals;
+        out.push(['รวม',t.qty,'',round(t.gross),'',t.planned,t.actual,t.missing,t.reduced,round(t.deduction),round(t.net),t.pending]);
+      });
+      if (!section || section === 'po') out.push([],['รวมค่าบริการ',round(result.value.totals.gross)],['รวมลดหนี้',round(result.value.totals.deduction)],['รวมยอดวางบิล',round(result.value.totals.net)]);
+    }
+    if (!section || section === 'formula') {
+      out.push([],['3. วิธีคำนวณลดหนี้'],['ตำแหน่ง','ราคาต่อคน','จำนวนวันในรอบ','ราคาต่อวัน','ขาดจุดที่สรุปแล้ว','ลดหนี้']);
+      result.value.items.forEach(r => out.push([r.name,Number(r.rate),r.denominator,r.dailyRate,r.missing,r.deduction]));
+    }
+    if (!section || section === 'shortages') {
+      out.push([],['4. รายละเอียดขาดจุดและลดจุด'],['PO','ตำแหน่ง','วันที่','กะ','จุด','เหตุผล']);
+      result.value.items.forEach(r => r.details.forEach(d => out.push([poNumber(r.po),r.name,displayDate(d.date),d.shift,d.code,d.reason])));
+    }
     return out;
   }
   let printFrame = null;
-  function printReport() {
+  function printReport(section = '') {
     if (printFrame) { message.value = 'กรุณาปิดหน้าพิมพ์เดิมก่อน'; return; }
-    const html = reportRows().map(row => '<tr>'+row.map(x => '<td>'+escape(typeof x === 'number' ? x : x)+'</td>').join('')+'</tr>').join('');
+    const html = reportRows(section).map(row => '<tr>'+row.map(x => '<td>'+escape(x)+'</td>').join('')+'</tr>').join('');
     const frame = document.createElement('iframe');
     printFrame = frame;
     frame.title = 'สรุปยอดวางบิลสำหรับพิมพ์';
@@ -251,22 +261,26 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     frame.srcdoc = '<!doctype html><html lang="th"><meta charset="utf-8"><title>สรุปยอดวางบิล</title><style>body{font:12px Arial,sans-serif}table{border-collapse:collapse;width:100%}td{border:1px solid #bbb;padding:5px}tr{break-inside:avoid} @page{size:A4 landscape;margin:10mm}</style><body><table>'+html+'</table></body></html>';
     document.body.appendChild(frame);
   }
-  function exportCsv() {
-    const csv = reportRows().map(row => row.map(x => {
+  function exportCsv(section = '') {
+    const csv = reportRows(section).map(row => row.map(x => {
       let s=String(x ?? '');
       if (typeof x !== 'number' && /^[=+@\-\t\r]/.test(s)) s="'"+s;
       return '"'+s.replace(/"/g,'""')+'"';
     }).join(',')).join('\r\n');
     const url=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));
-    const a=document.createElement('a'); a.href=url; a.download='Continental-billing.csv'; a.click();
+    const a=document.createElement('a'); a.href=url; a.download=reportFilename(section,'csv'); a.click();
     setTimeout(() => URL.revokeObjectURL(url),1000);
   }
   // Store-only ZIP for a standards-compatible Excel workbook.
-  function exportExcel() {
+  function reportFilename(section, extension) {
+    const suffix = section ? '_' + section.replace(/[^a-zA-Z0-9_-]/g,'_') : '';
+    return 'Continental-billing' + suffix + '.' + extension;
+  }
+  function exportExcel(section = '') {
     const enc = new TextEncoder();
     const xml = s => escape(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'');
     const column = n => { let s=''; for (n++;n;n=Math.floor((n-1)/26)) s=String.fromCharCode(65+(n-1)%26)+s; return s; };
-    const sheet = reportRows().map((row,i) => '<row r="'+(i+1)+'">'+row.map((v,j) => {
+    const sheet = reportRows(section).map((row,i) => '<row r="'+(i+1)+'">'+row.map((v,j) => {
       const ref=column(j)+(i+1);
       return typeof v === 'number' && Number.isFinite(v)
         ? '<c r="'+ref+'"><v>'+v+'</v></c>'
@@ -298,7 +312,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     }
     const end=header(22,[[0,0x06054b50,4],[8,count,2],[10,count,2],[12,centralSize,4],[16,offset,4]]);
     const url=URL.createObjectURL(new Blob([...local,...central,end],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
-    const a=document.createElement('a'); a.href=url; a.download='Continental-billing.xlsx'; a.click();
+    const a=document.createElement('a'); a.href=url; a.download=reportFilename(section,'xlsx'); a.click();
     setTimeout(() => URL.revokeObjectURL(url),1000);
   }
   async function copyEmail() {

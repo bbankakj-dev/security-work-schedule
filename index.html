@@ -88,7 +88,8 @@
       body.print-schedule-spare-roster #printableScheduleArea [data-schedule-print-section="spare-roster"],
       body.print-schedule-leaves #printableScheduleArea [data-schedule-print-section="leaves"],
       body.print-schedule-spare-log #printableScheduleArea [data-schedule-print-section="spare-log"],
-      body.print-schedule-reductions #printableScheduleArea [data-schedule-print-section="reductions"] { display: block !important; }
+      body.print-schedule-reductions #printableScheduleArea [data-schedule-print-section="reductions"],
+      body.print-schedule-shortages #printableScheduleArea [data-schedule-print-section="shortages"] { display: block !important; }
       #printableAdminScheduleArea, #printableAdminScheduleArea * { visibility: visible; }
       #printableAdminScheduleArea { position: absolute; left: 0; top: 0; width: 100%; page: schedulepage; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
       #printableAdminScheduleArea .overflow-x-auto { overflow: visible !important; }
@@ -1236,6 +1237,25 @@
             </table>
           </div>
 
+          <div data-schedule-print-section="shortages">
+            <h3 class="text-xs font-bold text-slate-700 mb-2">5. สรุปขาดจุด</h3>
+            <div class="no-print flex justify-end gap-2 mb-2">
+              <button @click="exportScheduleSectionCsv('shortages')" class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">Export หัวข้อ 5</button>
+              <button @click="printSchedule('shortages')" class="px-3 py-1 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold">พิมพ์หัวข้อ 5</button>
+            </div>
+            <p class="text-xs text-slate-600 mb-2">จุดที่ยังไม่มีผู้แทนหลังตรวจคนประจำ การสลับจุด และสแปร์ กะที่ยังไม่จบแสดงรอสรุปยอด</p>
+            <table class="w-full text-[11px] text-left border border-slate-300 border-collapse">
+              <thead class="bg-rose-50"><tr><th class="p-1 border">ลำดับ</th><th class="p-1 border">วันที่</th><th class="p-1 border">กะ</th><th class="p-1 border">No.</th><th class="p-1 border">ตำแหน่ง</th><th class="p-1 border">รายละเอียด</th><th class="p-1 border">สถานะ</th></tr></thead>
+              <tbody>
+                <tr v-if="!schedShortagesInRange.length"><td colspan="7" class="p-2 border text-center">ไม่มีรายการขาดจุดหรือรอสรุปยอด</td></tr>
+                <tr v-for="(r,i) in schedShortagesInRange" :key="r.date+r.shift+r.no">
+                  <td class="p-1 border">{{ i+1 }}</td><td class="p-1 border">{{ formatDisplayDate(r.date) }}</td><td class="p-1 border">{{ r.shift }}</td>
+                  <td class="p-1 border">{{ r.no }}</td><td class="p-1 border">{{ r.position }}</td><td class="p-1 border">{{ r.label }}</td><td class="p-1 border">{{ r.status }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
           <!-- 4 ช่องลายเซ็น (เหมือนหน้าวางบิล) -->
           <div data-schedule-signatures="true" class="mt-6 pt-5 border-t border-slate-300" style="break-inside: avoid;">
             <div class="grid grid-cols-4 gap-4 text-center">
@@ -1716,8 +1736,8 @@
             <p class="text-sm text-slate-600">รอบ {{ formatDisplayDate(currentCycleDays[0]?.dateString) }} ถึง {{ formatDisplayDate(currentCycleDays[currentCycleDays.length - 1]?.dateString) }} · อ้างอิงรอบตารางเวรที่เลือก</p>
           </div>
           <div class="flex flex-wrap gap-2">
-            <button @click="invoice.exportExcel()" class="bg-emerald-700 text-white rounded-lg px-3 py-2 font-semibold">Export Excel</button>
-            <button @click="invoice.printReport()" class="bg-amber-500 text-slate-950 rounded-lg px-3 py-2 font-semibold">พิมพ์ / PDF</button>
+            <button @click="invoice.exportExcel()" class="bg-emerald-700 text-white rounded-lg px-3 py-2 font-semibold">Export รวม</button>
+            <button @click="invoice.printReport()" class="bg-amber-500 text-slate-950 rounded-lg px-3 py-2 font-semibold">พิมพ์รวม / PDF</button>
           </div>
         </div>
         <div v-if="!invoice.dataReady()" class="bg-amber-100 p-3 rounded-lg">กำลังรอข้อมูลตารางและสแปร์ รายงานอาจยังไม่ครบ</div>
@@ -1731,14 +1751,29 @@
         <p class="text-sm text-slate-600">จำนวนตามสัญญา {{ invoice.result.totals.qty }} คน · จุดตามแผนในรอบ {{ invoice.result.totals.planned }} จุด-วัน/กะ · ปฏิบัติจริง {{ invoice.result.totals.actual }} · ขาด {{ invoice.result.totals.missing }} · ลดจุด R {{ invoice.result.totals.reduced }} · รอสรุปยอด {{ invoice.result.totals.pending }}</p>
         <p class="text-xs text-slate-600">ยอดปฏิบัติอ้างอิงตารางเวร การสลับจุด และสแปร์ที่ลงจุดแล้ว จุด R วางบิลเต็ม กะที่ยังไม่สิ้นสุดรอสรุปยอดและยังไม่ลดหนี้ กรุณาตรวจเทียบใบลงชื่อก่อนส่งบัญชี</p>
         <details class="bg-white rounded-xl border border-slate-200 p-4">
-          <summary class="font-bold cursor-pointer">ตรวจจุด</summary>
+          <summary class="font-bold cursor-pointer">1. ตรวจจุดรายวัน</summary>
+          <div class="flex justify-end gap-2 my-2">
+            <button @click="invoice.exportExcel('daily')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 1</button>
+            <button @click="invoice.printReport('daily')" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์หัวข้อ 1</button>
+          </div>
           <p class="text-xs text-slate-600 my-2">จำนวนจุดอ้างอิงแผนของแต่ละวัน รวมจุดที่ลด R ไว้ในยอดวางบิลเต็ม</p>
           <div v-for="d in invoice.result.daily" :key="d.date" class="text-xs border-b py-1 text-slate-600">
             {{ formatDisplayDate(d.date) }} · {{ invoice.dayLabel(d) }} · มีคนลงจุด {{ d.actual }} · ขาด {{ d.missing }} · R {{ d.reduced }} · รอสรุปยอด {{ d.pending }}
           </div>
         </details>
+        <div class="flex flex-wrap justify-between items-center gap-2">
+          <h3 class="font-bold">2. สรุปยอดวางบิลแยก PO</h3>
+          <div class="flex gap-2">
+            <button @click="invoice.exportExcel('po')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 2</button>
+            <button @click="invoice.printReport('po')" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์หัวข้อ 2</button>
+          </div>
+        </div>
         <div v-for="p in invoice.poTotals" :key="p.po" class="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
           <h3 class="font-bold text-slate-800">PO {{ p.number }} · {{ p.name }} · {{ p.totals.qty }} คน</h3>
+          <div class="flex justify-end gap-2">
+            <button @click="invoice.exportExcel('po:'+p.po)" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export PO นี้</button>
+            <button @click="invoice.printReport('po:'+p.po)" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์ PO นี้</button>
+          </div>
           <div class="overflow-x-auto">
             <table class="w-full text-xs border-collapse whitespace-nowrap">
               <thead class="bg-slate-100"><tr>
@@ -1755,7 +1790,11 @@
         </div>
         <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-4 font-bold">รวมยอดวางบิล {{ invoice.money(invoice.result.totals.net) }} บาท · ลดหนี้ {{ invoice.money(invoice.result.totals.deduction) }} บาท</div>
         <details class="bg-white rounded-xl border border-slate-200 p-4">
-          <summary class="font-bold cursor-pointer">วิธีคำนวณลดหนี้รายตำแหน่ง</summary>
+          <summary class="font-bold cursor-pointer">3. วิธีคำนวณลดหนี้รายตำแหน่ง</summary>
+          <div class="flex justify-end gap-2 my-2">
+            <button @click="invoice.exportExcel('formula')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 3</button>
+            <button @click="invoice.printReport('formula')" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์หัวข้อ 3</button>
+          </div>
           <p class="text-sm text-slate-600">ทุกตำแหน่งใช้จำนวนวันปฏิทินของรอบ 23–22 เป็นตัวหาร รวมวันเสาร์และอาทิตย์</p>
           <div v-for="r in invoice.result.items.filter(x => x.id === 'reception' || x.missing || x.reduced || x.pending)" :key="r.id" class="py-2 border-b text-sm">
             <b>{{ r.name }} · PO {{ invoice.poNumber(r.po) }}</b>
@@ -1768,7 +1807,11 @@
           <p class="text-xs text-slate-500 mt-2">คำนวณด้วยราคาต่อวันเต็มก่อนปัดยอดลดหนี้เป็นทศนิยม 2 ตำแหน่ง</p>
         </details>
         <details class="bg-white rounded-xl border border-slate-200 p-4">
-          <summary class="font-bold cursor-pointer">รายละเอียดจุดขาดและลดจุด</summary>
+          <summary class="font-bold cursor-pointer">4. รายละเอียดจุดขาดและลดจุด</summary>
+          <div class="flex justify-end gap-2 my-2">
+            <button @click="invoice.exportExcel('shortages')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 4</button>
+            <button @click="invoice.printReport('shortages')" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์หัวข้อ 4</button>
+          </div>
           <p class="text-xs text-slate-600 my-2">คิดลดหนี้เฉพาะจุดขาดหลังจบกะ R วางบิลเต็ม ส่วนกะที่ยังไม่จบรอสรุปยอด</p>
           <div v-for="r in invoice.result.items.filter(x => x.details.length)" :key="r.id" class="text-sm py-1 border-b">
             <b>{{ r.name }} · PO {{ invoice.poNumber(r.po) }}</b>
@@ -2923,7 +2966,7 @@
   <script src="firebase-config.js"></script>
 
   <!-- Application Logic -->
-  <script src="invoice.js?v=4"></script>
-  <script src="app.js?v=invoice-2"></script>
+  <script src="invoice.js?v=5"></script>
+  <script src="app.js?v=schedule-shortages-1"></script>
 </body>
 </html>

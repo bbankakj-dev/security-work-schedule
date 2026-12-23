@@ -3578,10 +3578,22 @@ createApp({
         date: day.dateString, shift, code: item.code, position: item.position, label: item.label
       })));
     }));
+    const schedShortagesInRange = computed(() => {
+      const { days, rows, stats } = schedPrint.value;
+      const positions = new Map(rows.map(r => [Number(r.no), r.position]));
+      return days.flatMap((day, i) => ['D', 'N'].flatMap(shift => {
+        const stat = stats[i]?.[shift];
+        if (!stat || !stat.missing) return [];
+        return stat.uncovered.map(slot => ({
+          date: day.dateString, shift, no: slot.no, position: positions.get(Number(slot.no)) || '-',
+          label: slot.text || '-', status: stat.status === 'short' ? 'ขาดจุด' : 'รอสรุปยอด'
+        }));
+      }));
+    });
 
     function printSchedule(section = '') {
       if (!isAdmin.value) return;
-      const sections = ['regular', 'spare-roster', 'leaves', 'spare-log', 'reductions'];
+      const sections = ['regular', 'spare-roster', 'leaves', 'spare-log', 'reductions', 'shortages'];
       const classes = ['print-schedule-mode', 'print-schedule-section', ...sections.map(s => `print-schedule-${s}`)];
       const cleanup = () => {
         document.body.classList.remove(...classes);
@@ -3651,6 +3663,10 @@ createApp({
       lines.push(['วันที่', 'กะ', 'Dailywork', 'ตำแหน่ง', 'ผู้ปฏิบัติงาน / สถานะ']);
       schedReductionsInRange.value.forEach(r => lines.push([formatDisplayDate(r.date), r.shift, r.code, r.position || '-', r.label]));
       lines.push([]);
+      lines.push(['5. สรุปขาดจุด']);
+      lines.push(['วันที่', 'กะ', 'No.', 'ตำแหน่ง', 'รายละเอียด', 'สถานะ']);
+      schedShortagesInRange.value.forEach(r => lines.push([formatDisplayDate(r.date), r.shift, r.no, r.position, r.label, r.status]));
+      lines.push([]);
       lines.push(['ลายเซ็น', 'Site Manager', 'Account Executive', 'Account Manager', 'Continental - Safety office']);
       lines.push(['ลงชื่อ', '________________', '________________', '________________', '________________']);
       lines.push(['วันที่', '', '', '', '']);
@@ -3701,6 +3717,10 @@ createApp({
         lines.push(['4. สรุปรายการลดจุดปฏิบัติงาน']);
         lines.push(['วันที่', 'กะ', 'Dailywork', 'ตำแหน่ง', 'ผู้ปฏิบัติงาน / สถานะ']);
         schedReductionsInRange.value.forEach(r => lines.push([formatDisplayDate(r.date), r.shift, r.code, r.position || '-', r.label]));
+      } else if (section === 'shortages') {
+        lines.push(['5. สรุปขาดจุด']);
+        lines.push(['วันที่', 'กะ', 'No.', 'ตำแหน่ง', 'รายละเอียด', 'สถานะ']);
+        schedShortagesInRange.value.forEach(r => lines.push([formatDisplayDate(r.date), r.shift, r.no, r.position, r.label, r.status]));
       } else return;
       const csv = lines.map(line => line.map(csvCell).join(',')).join('\r\n');
       const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
@@ -6154,6 +6174,7 @@ createApp({
       schedSpareInRange,
       schedSpareRoster,
       schedReductionsInRange,
+      schedShortagesInRange,
       signStartDate,
       signEndDate,
       signMaxDays,
