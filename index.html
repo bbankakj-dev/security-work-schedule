@@ -1749,7 +1749,7 @@
         </div>
         <p class="text-sm text-slate-600">จำนวนตามสัญญา {{ invoice.result.totals.qty }} คน · จุดตามแผนในรอบ {{ invoice.result.totals.planned }} จุด-วัน/กะ · ปฏิบัติจริง {{ invoice.result.totals.actual }} · ขาด {{ invoice.result.totals.missing }} · ลดจุด R {{ invoice.result.totals.reduced }} · รอสรุปยอด {{ invoice.result.totals.pending }}</p>
         <p class="text-xs text-slate-600">ยอดปฏิบัติอ้างอิงตารางเวร การสลับจุด และสแปร์ที่ลงจุดแล้ว จุด R วางบิลเต็ม กะที่ยังไม่สิ้นสุดรอสรุปยอดและยังไม่ลดหนี้ กรุณาตรวจเทียบใบลงชื่อก่อนส่งบัญชี</p>
-        <details class="bg-sky-50 rounded-xl border border-sky-300 p-4">
+        <details data-invoice-section="comparison" class="bg-sky-50 rounded-xl border border-sky-300 p-4">
           <summary class="font-bold cursor-pointer text-sky-900">1. สรุปยอดจริงเทียบสัญญา</summary>
           <div class="flex justify-end gap-2 my-2">
             <button @click="invoice.exportExcel('comparison')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 1</button>
@@ -1777,7 +1777,7 @@
             </table>
           </div>
         </details>
-        <details class="bg-emerald-50 rounded-xl border border-emerald-300 p-4">
+        <details data-invoice-section="daily" class="bg-emerald-50 rounded-xl border border-emerald-300 p-4">
           <summary class="font-bold cursor-pointer text-emerald-900">2. ตรวจจุดรายวัน</summary>
           <div class="flex justify-end gap-2 my-2">
             <button @click="invoice.exportExcel('daily')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 2</button>
@@ -1788,14 +1788,14 @@
             {{ formatDisplayDate(d.date) }} · {{ invoice.dayLabel(d) }} · มีคนลงจุด {{ d.actual }} · ขาด {{ d.missing }} · R {{ d.reduced }} · รอสรุปยอด {{ d.pending }}
           </div>
         </details>
-        <div class="flex flex-wrap justify-between items-center gap-2">
+        <div data-invoice-section="po" class="flex flex-wrap justify-between items-center gap-2">
           <h3 class="font-bold text-indigo-900 bg-indigo-100 rounded-lg px-3 py-2">3. สรุปยอดวางบิลแยก PO</h3>
           <div class="flex gap-2">
             <button @click="invoice.exportExcel('po')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 3</button>
             <button @click="invoice.printReport('po')" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์หัวข้อ 3</button>
           </div>
         </div>
-        <div v-for="p in invoice.poTotals" :key="p.po" class="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+        <div v-for="p in invoice.poTotals" :key="p.po" :data-invoice-po="p.po" class="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
           <h3 class="font-bold text-slate-800">PO {{ p.number }} · {{ p.name }} · {{ p.totals.qty }} คน</h3>
           <div class="flex justify-end gap-2">
             <button @click="invoice.exportExcel('po:'+p.po)" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export PO นี้</button>
@@ -1816,7 +1816,7 @@
           </div>
         </div>
         <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-4 font-bold">รวมยอดวางบิล {{ invoice.money(invoice.result.totals.net) }} บาท · ลดหนี้ {{ invoice.money(invoice.result.totals.deduction) }} บาท</div>
-        <details class="bg-violet-50 rounded-xl border border-violet-300 p-4">
+        <details data-invoice-section="formula" class="bg-violet-50 rounded-xl border border-violet-300 p-4">
           <summary class="font-bold cursor-pointer text-violet-900">4. วิธีคำนวณลดหนี้รายตำแหน่ง</summary>
           <div class="flex justify-end gap-2 my-2">
             <button @click="invoice.exportExcel('formula')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 4</button>
@@ -1833,7 +1833,7 @@
           </div>
           <p class="text-xs text-slate-500 mt-2">คำนวณด้วยราคาต่อวันเต็มก่อนปัดยอดลดหนี้เป็นทศนิยม 2 ตำแหน่ง</p>
         </details>
-        <details class="bg-amber-50 rounded-xl border border-amber-300 p-4">
+        <details data-invoice-section="shortages" class="bg-amber-50 rounded-xl border border-amber-300 p-4">
           <summary class="font-bold cursor-pointer text-amber-900">5. รายละเอียดจุดขาดและลดจุด</summary>
           <div class="flex justify-end gap-2 my-2">
             <button @click="invoice.exportExcel('shortages')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 5</button>
@@ -1846,13 +1846,13 @@
             <p class="text-xs text-slate-600">วิธีคิด {{ invoice.money(r.rate) }} ÷ {{ r.denominator }} วัน × {{ r.missing }} จุดขาดที่สรุปแล้ว = {{ invoice.money(r.deduction) }} บาท<span v-if="r.reduced"> · R {{ r.reduced }} จุดวางบิลเต็ม</span></p>
           </div>
         </details>
-        <details class="bg-orange-50 rounded-xl border border-orange-300 p-4">
+        <details data-invoice-section="credit" class="bg-orange-50 rounded-xl border border-orange-300 p-4">
           <summary class="font-bold cursor-pointer text-orange-900">6. สรุปรายละเอียดในใบลดหนี้ - ขาดจุด ตาม PO</summary>
           <div class="flex justify-end gap-2 my-2">
             <button @click="invoice.exportExcel('credit')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 6</button>
             <button @click="invoice.printReport('credit')" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์หัวข้อ 6</button>
           </div>
-          <section v-for="(p,i) in invoice.poTotals" :key="p.po" class="bg-white border border-orange-200 rounded-lg p-3 my-3">
+          <section v-for="(p,i) in invoice.poTotals" :key="p.po" :data-credit-po="p.po" class="bg-white border border-orange-200 rounded-lg p-3 my-3">
             <h3 class="font-bold bg-amber-200 p-2">PO {{ i+1 }} · {{ p.number }} · {{ p.name }} · {{ p.totals.qty }} คน</h3>
             <div class="flex justify-end gap-2 my-2">
               <button @click="invoice.exportExcel('credit:'+p.po)" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export PO นี้</button>
@@ -3023,7 +3023,7 @@
   <script src="firebase-config.js"></script>
 
   <!-- Application Logic -->
-  <script src="invoice.js?v=12"></script>
+  <script src="invoice.js?v=13"></script>
   <script src="app.js?v=schedule-shortages-1"></script>
 </body>
 </html>

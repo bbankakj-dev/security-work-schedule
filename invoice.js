@@ -264,6 +264,35 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     return out;
   }
   let printFrame = null;
+  function screenParts(section = '') {
+    const root = document.querySelector('[data-invoice-section="comparison"]')?.closest('section');
+    if (!root) return [];
+    const all = [...root.querySelectorAll('[data-invoice-section], [data-invoice-po]')];
+    if (section.startsWith('po:')) return all.filter(el => el.dataset.invoicePo === section.slice(3));
+    if (section.startsWith('credit:')) return [...root.querySelectorAll('[data-credit-po]')].filter(el => el.dataset.creditPo === section.slice(7));
+    if (section === 'po') return all.filter(el => el.dataset.invoiceSection === 'po' || el.dataset.invoicePo);
+    return section ? all.filter(el => el.dataset.invoiceSection === section) : all;
+  }
+  function screenPrint(section) {
+    const parts = screenParts(section);
+    if (!parts.length) return '';
+    function copy(el) {
+      if (el.matches('button,input,select,textarea,script, [data-credit-po] button')) return null;
+      const tag = el.tagName === 'DETAILS' || el.tagName === 'SUMMARY' ? 'div' : el.tagName.toLowerCase();
+      const out = document.createElement(tag);
+      const css = getComputedStyle(el);
+      for (const prop of ['background-color','color','font-weight','font-size','text-align','border-top','border-bottom','border-left','border-right','padding','border-collapse','vertical-align']) {
+        out.style.setProperty(prop, css.getPropertyValue(prop));
+      }
+      for (const attr of ['colspan','rowspan']) if (el.hasAttribute(attr)) out.setAttribute(attr,el.getAttribute(attr));
+      for (const node of el.childNodes) {
+        if (node.nodeType === 3) out.appendChild(document.createTextNode(node.textContent));
+        else if (node.nodeType === 1) { const child = copy(node); if (child) out.appendChild(child); }
+      }
+      return out;
+    }
+    return parts.map(copy).filter(Boolean).map(el => el.outerHTML).join('');
+  }
   function tableRows(section = '') {
     let inTable = false;
     let moneyColumns = new Set();
@@ -280,6 +309,10 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
   }
   function cellTone(row, j, inTable, i) {
     const first = String(row[0] ?? '');
+    if (first === 'ยอดวางบิล') return 8;
+    if (first.startsWith('ใบลดหนี้') || first.startsWith('สรุปยอดวางบิลค่าบริการและลดหนี้')) return 7;
+    if (first === 'ใบวางบิลค่าบริการ') return 2;
+    if (inTable && row.some(v => v === 'ขาดจุด')) return 6;
     if (first.startsWith('รวม')) return 4;
     if (['วันที่','ตำแหน่ง','PO','ตำแหน่งงานขาดจุด'].includes(first)) return 2;
     if (!inTable) return 3;
@@ -326,7 +359,8 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
         message.value = 'เปิดหน้าพิมพ์ไม่ได้ กรุณาลองอีกครั้ง';
       }
     };
-    frame.srcdoc = '<!doctype html><html lang="th"><meta charset="utf-8"><title>สรุปยอดวางบิล</title><style>*{print-color-adjust:exact;-webkit-print-color-adjust:exact}body{font:12px Arial,sans-serif}table{border-collapse:collapse;width:100%}td{border:0;padding:5px}.data-row td{border:1px solid #bbb}.heading-row{font-weight:bold}tr{break-inside:avoid} @page{size:A4 landscape;margin:10mm}</style><body><table>'+html+'</table></body></html>';
+    const visual = screenPrint(section);
+    frame.srcdoc = '<!doctype html><html lang="th"><meta charset="utf-8"><title>สรุปยอดวางบิล</title><style>*{print-color-adjust:exact;-webkit-print-color-adjust:exact}body{font:12px Arial,sans-serif}table{border-collapse:collapse;width:100%}td{border:0;padding:5px}.data-row td{border:1px solid #bbb}.heading-row{font-weight:bold}tr{break-inside:avoid} @page{size:A4 landscape;margin:10mm}</style><body>'+(visual || '<table>'+html+'</table>')+'</body></html>';
     document.body.appendChild(frame);
   }
   function exportCsv(section = '') {
