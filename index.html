@@ -1846,6 +1846,36 @@
             <p class="text-xs text-slate-600">วิธีคิด {{ invoice.money(r.rate) }} ÷ {{ r.denominator }} วัน × {{ r.missing }} จุดขาดที่สรุปแล้ว = {{ invoice.money(r.deduction) }} บาท<span v-if="r.reduced"> · R {{ r.reduced }} จุดวางบิลเต็ม</span></p>
           </div>
         </details>
+        <details class="bg-orange-50 rounded-xl border border-orange-300 p-4">
+          <summary class="font-bold cursor-pointer text-orange-900">6. สรุปรายละเอียดในใบลดหนี้ - ขาดจุด ตาม PO</summary>
+          <div class="flex justify-end gap-2 my-2">
+            <button @click="invoice.exportExcel('credit')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 6</button>
+            <button @click="invoice.printReport('credit')" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์หัวข้อ 6</button>
+          </div>
+          <section v-for="(p,i) in invoice.poTotals" :key="p.po" class="bg-white border border-orange-200 rounded-lg p-3 my-3">
+            <h3 class="font-bold bg-amber-200 p-2">PO {{ i+1 }} · {{ p.number }} · {{ p.name }} · {{ p.totals.qty }} คน</h3>
+            <div class="flex justify-end gap-2 my-2">
+              <button @click="invoice.exportExcel('credit:'+p.po)" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export PO นี้</button>
+              <button @click="invoice.printReport('credit:'+p.po)" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์ PO นี้</button>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-sm border-collapse">
+                <thead class="bg-sky-100"><tr><th v-for="h in ['ตำแหน่งงานขาดจุด','ค่าบริการต่อคน','จำนวนวันขาดจุด','ค่าบริการต่อวัน','ยอดลดหนี้','หมายเหตุ']" :key="h" class="border p-2">{{ h }}</th></tr></thead>
+                <tbody>
+                  <tr v-if="!p.items.some(r => r.missing)" class="text-center"><td class="border p-2">-</td><td class="border">-</td><td class="border">0</td><td class="border">-</td><td class="border">0.00</td><td class="border">ไม่มีขาดจุด</td></tr>
+                  <tr v-for="r in p.items.filter(r => r.missing)" :key="r.id" class="bg-red-50 text-center"><td class="border p-2">{{ r.name }}</td><td class="border">{{ invoice.money(r.rate) }}</td><td class="border">{{ r.missing }}</td><td class="border">{{ invoice.money(r.dailyRate) }}</td><td class="border">{{ invoice.money(r.deduction) }}</td><td class="border">ขาดจุด</td></tr>
+                </tbody>
+                <tfoot class="bg-sky-100 font-bold text-center"><tr><td class="border p-2">รวม</td><td class="border"></td><td class="border">{{ p.totals.missing }}</td><td class="border"></td><td class="border">{{ invoice.money(p.totals.deduction) }}</td><td class="border"></td></tr></tfoot>
+              </table>
+              <h4 class="bg-amber-300 font-bold p-2">สรุปยอดวางบิลค่าบริการและลดหนี้</h4>
+              <table class="w-full text-sm border-collapse"><tbody>
+                <tr class="bg-sky-100"><td class="border p-2">ใบวางบิลค่าบริการ</td><td class="border text-right p-2">{{ invoice.money(p.totals.gross) }}</td></tr>
+                <tr class="bg-yellow-100"><td class="border p-2">ใบลดหนี้ (ยอดรวมขาดจุด)</td><td class="border text-right p-2">{{ invoice.money(p.totals.deduction) }}</td></tr>
+                <tr class="bg-green-200 font-bold"><td class="border p-2">ยอดวางบิล</td><td class="border text-right p-2">{{ invoice.money(p.totals.net) }}</td></tr>
+              </tbody></table>
+            </div>
+          </section>
+        </details>
         <details class="bg-white rounded-xl border border-slate-200 p-4">
           <summary class="font-bold cursor-pointer">แก้ไข PO ตำแหน่ง ราคา จำนวน และการจับคู่จุด</summary>
           <p class="text-sm text-slate-600 my-2">ค่าเริ่มต้นมาจาก Draft ให้ตรวจรหัสจุดของ Guard, Fire Man และตำแหน่งอื่นกับ PO ก่อนยืนยัน การเปลี่ยนค่ามีผลต่อรายงานทุกเดือน</p>
@@ -2993,7 +3023,7 @@
   <script src="firebase-config.js"></script>
 
   <!-- Application Logic -->
-  <script src="invoice.js?v=11"></script>
+  <script src="invoice.js?v=12"></script>
   <script src="app.js?v=schedule-shortages-1"></script>
 </body>
 </html>

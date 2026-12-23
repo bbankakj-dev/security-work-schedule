@@ -247,6 +247,20 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
       out.push([],['5. รายละเอียดขาดจุดและลดจุด'],['PO','ตำแหน่ง','วันที่','กะ','จุด','เหตุผล']);
       result.value.items.forEach(r => r.details.forEach(d => out.push([poNumber(r.po),r.name,displayDate(d.date),d.shift,d.code,d.reason])));
     }
+    if (!section || section === 'credit' || section.startsWith('credit:')) {
+      out.push([],['6. สรุปรายละเอียดในใบลดหนี้ - ขาดจุด ตาม PO']);
+      const selected = section.startsWith('credit:') ? poTotals.value.filter(p => p.po === section.slice(7)) : poTotals.value;
+      selected.forEach(p => {
+        out.push([],['PO '+p.number,p.name+' · '+p.totals.qty+' คน'],
+          ['ตำแหน่งงานขาดจุด','ค่าบริการต่อคน','จำนวนวันขาดจุด','ค่าบริการต่อวัน','ยอดลดหนี้','หมายเหตุ']);
+        const missing = p.items.filter(r => r.missing > 0);
+        if (!missing.length) out.push(['-',0,0,0,0,'ไม่มีขาดจุด']);
+        missing.forEach(r => out.push([r.name,Number(r.rate),r.missing,r.dailyRate,r.deduction,'ขาดจุด']));
+        out.push(['รวม','',p.totals.missing,'',p.totals.deduction,''],
+          ['สรุปยอดวางบิลค่าบริการและลดหนี้'],['ใบวางบิลค่าบริการ',p.totals.gross],
+          ['ใบลดหนี้ (ยอดรวมขาดจุด)',p.totals.deduction],['ยอดวางบิล',p.totals.net]);
+      });
+    }
     return out;
   }
   let printFrame = null;
@@ -255,19 +269,19 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     let moneyColumns = new Set();
     return reportRows(section).map(row => {
       if (!row.length) { inTable = false; moneyColumns = new Set(); }
-      else if (['วันที่','ตำแหน่ง','PO'].includes(row[0])) {
+      else if (['วันที่','ตำแหน่ง','PO','ตำแหน่งงานขาดจุด'].includes(row[0])) {
         inTable = true;
-        moneyColumns = new Set(row.map((v,i) => ['ราคาต่อคน','ค่าบริการ','ราคาต่อวัน','ลดหนี้','ยอดวางบิล'].includes(v) ? i : -1).filter(i => i >= 0));
+        moneyColumns = new Set(row.map((v,i) => ['ราคาต่อคน','ค่าบริการ','ราคาต่อวัน','ลดหนี้','ยอดวางบิล','ค่าบริการต่อคน','ค่าบริการต่อวัน','ยอดลดหนี้'].includes(v) ? i : -1).filter(i => i >= 0));
       }
       else if (row.length === 1 || String(row[0]).startsWith('PO ')) inTable = false;
-      const totalMoney = String(row[0] ?? '').startsWith('รวม') && row.length === 2;
+      const totalMoney = row.length === 2 && (String(row[0] ?? '').startsWith('รวม') || ['ใบวางบิลค่าบริการ','ใบลดหนี้ (ยอดรวมขาดจุด)','ยอดวางบิล'].includes(row[0]));
       return { row, inTable, moneyColumns: new Set(moneyColumns), totalMoney };
     });
   }
   function cellTone(row, j, inTable, i) {
     const first = String(row[0] ?? '');
     if (first.startsWith('รวม')) return 4;
-    if (['วันที่','ตำแหน่ง','PO'].includes(first)) return 2;
+    if (['วันที่','ตำแหน่ง','PO','ตำแหน่งงานขาดจุด'].includes(first)) return 2;
     if (!inTable) return 3;
     const value = String(row[j] ?? '');
     if (value.includes('ขาดจุด') && !value.includes('ที่สรุป')) return 6;
