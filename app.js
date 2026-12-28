@@ -621,7 +621,9 @@ createApp({
         const board = buildDayShiftBoard(date, dateString, shiftType, ctx.rows, dayIdx, null, [], true);
         assignments = Object.fromEntries(codes.map(code => {
           const slot = board.slots.find(item => item.dailywork === code);
-          return [code, slot?.kind === 'regular' ? slot.no : null];
+          // A reduced vacant position still has a row in the schedule.
+          // Mark that row R even when no permanent worker occupies it.
+          return [code, slot && ['regular', 'vacant', 'required_open'].includes(slot.kind) ? slot.no : null];
         }));
         dailyReductionRowCache.set(cacheKey, assignments);
       }
@@ -644,9 +646,10 @@ createApp({
     }
 
     function openDailyReductionModal() {
-      if (!isAdmin.value) return;
+      if (!isAdmin.value || !scheduleEditMode.value) return;
       if (!dailyReductionsReady.value) { alert('⏳ กำลังโหลดข้อมูลการลดจุด กรุณารอสักครู่'); return; }
-      const date = selectedDateStr.value || fmtDate(new Date());
+      const date = selectedDateStr.value >= adminEditStartDate.value && selectedDateStr.value <= adminEditEndDate.value
+        ? selectedDateStr.value : adminEditStartDate.value;
       dailyReductionForm.value = {
         date,
         D: [...getDailyReductionCodes(date, 'D')],
@@ -1485,7 +1488,7 @@ createApp({
       const person = rowOnDate(previewRow, dateString);
       if (Number(rowNo) === 40) { alert('แถวสแปร์หมุนเวียนไม่ใช่แพทเทิร์นกะประจำ จึงแก้จากหน้านี้ไม่ได้'); return; }
       const idx = utcDayNum(parseDate(dateString).getFullYear(), parseDate(dateString).getMonth(), parseDate(dateString).getDate()) - ctx.startDayNum;
-      if (!person.isSpare && getEffectiveShift(row, idx, dateString) === 'R') { alert('วันนี้ถูกลดจุดและแสดงเป็น R แล้ว กรุณายกเลิกการลดจุดก่อน'); return; }
+      if (getEffectiveShift(row, idx, dateString) === 'R') { alert('วันนี้ถูกลดจุดและแสดงเป็น R แล้ว กรุณายกเลิกการลดจุดก่อน'); return; }
       if (!person.isSpare && leaveShiftIndex.value[`${rowNo}|${dateString}`]) { alert('วันที่นี้มีรายการแจ้งลาอยู่ กรุณาแก้ไขหรือยกเลิกรายการลาก่อน'); return; }
       const today = fmtDate(new Date());
       if (dateString < today && !adminPastEditConfirmed.value) {
@@ -1514,11 +1517,10 @@ createApp({
     function adminEditDisplayShift(row, dateString) {
       if (dateString < row.startDate || dateString > row.endDate) return '-';
       row = adminEditRowForCell(row.no, dateString) || row;
-      const effectiveRow = rowOnDate(row, dateString);
       const cycle = payrollCycles.value.find(c => c.id === cycleIdForDate(parseDate(dateString)));
       if (!cycle) return '-';
       const idx = utcDayNum(parseDate(dateString).getFullYear(), parseDate(dateString).getMonth(), parseDate(dateString).getDate()) - utcDayNum(cycle.startYear, cycle.startMonthNum - 1, 23);
-      if (effectiveRow.isSpare) return row.shifts[idx] || '-'; // แสดงแพทเทิร์นตำแหน่งว่างให้ Admin วางแผนได้ แต่ไม่คิดเป็นคนมาทำงาน
+      // Use the same daily reduction lookup for vacant and occupied rows.
       return getEffectiveShift(row, idx, dateString) || '-';
     }
     function adminEditColumnTotal(dateString, shift) {
@@ -2946,6 +2948,9 @@ createApp({
       if (!eff.isSpare && dateString && ((eff.startDate && dateString < eff.startDate) || (eff.endDate && dateString > eff.endDate))) return null;
       if (!eff.isSpare && leaveStatusIndex.value[`${row.no}|${dateString}`]) return leaveStatusIndex.value[`${row.no}|${dateString}`];
       const scheduledShift = row.shifts[dayIdx] ?? null;
+      if (!ignoreDailyReduction && (eff.isSpare || scheduledShift === 'H' || !scheduledShift) && dateString) {
+        if (getReducedPostCodeForStaff(dateString, 'D', row.no) || getReducedPostCodeForStaff(dateString, 'N', row.no)) return 'R';
+      }
       const reducedShift = (scheduledShift === 'D' || scheduledShift === 'PH') ? 'D' : (scheduledShift === 'N' ? 'N' : null);
       if (!ignoreDailyReduction && reducedShift && getReducedPostCodeForStaff(dateString, reducedShift, row.no)) return 'R';
       return scheduledShift;

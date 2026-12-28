@@ -380,9 +380,6 @@
               <button v-if="isAdmin" @click="resetScheduleToMaster" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1.5 rounded-lg text-xs transition">
                 🔄 รีเซ็ต Master
               </button>
-              <button v-if="isAdmin" @click="openDailyReductionModal" :disabled="!dailyReductionsReady" class="bg-rose-100 hover:bg-rose-200 disabled:opacity-50 text-rose-900 border border-rose-300 font-bold px-2.5 py-1.5 rounded-lg text-xs transition">
-                ⏬ ลดจุดรายวัน (Admin)
-              </button>
             </template>
           </div>
         </div>
@@ -586,7 +583,7 @@
               <p class="text-sm text-slate-600">แก้กะและจัดการย้ายตำแหน่งแบบกำหนดวันที่มีผล ตารางตัวอย่างจะแสดงผลก่อนบันทึกจริง</p>
             </div>
             <div class="flex flex-wrap gap-2">
-              <button @click="openDailyReductionModal" :disabled="!dailyReductionsReady" class="px-3 py-2 rounded-lg bg-rose-100 hover:bg-rose-200 border border-rose-300 text-rose-900 font-bold disabled:opacity-50" :title="!dailyReductionsReady ? 'กำลังโหลดข้อมูลการลดจุด' : 'ตั้งค่าลดจุด R รายวัน'">⏬ ลดจุด R รายวัน</button>
+              <button v-if="scheduleEditMode" @click="openDailyReductionModal" :disabled="!dailyReductionsReady" class="px-3 py-2 rounded-lg bg-rose-100 hover:bg-rose-200 border border-rose-300 text-rose-900 font-bold disabled:opacity-50" :title="!dailyReductionsReady ? 'กำลังโหลดข้อมูลการลดจุด' : 'ตั้งค่าลดจุด R รายวัน'">⏬ ลดจุด R รายวัน</button>
               <button @click="printAdminSchedule" class="px-3 py-2 rounded-lg bg-amber-500 font-bold">พิมพ์</button>
               <button @click="exportAdminScheduleCsv" class="px-3 py-2 rounded-lg bg-sky-700 text-white font-bold">Export CSV</button>
               <button v-if="!scheduleEditMode" @click="beginScheduleEdit" class="px-3 py-2 rounded-lg bg-slate-900 text-white font-bold">เปิดโหมดแก้ไข</button>
@@ -3005,7 +3002,7 @@
         <div class="flex items-start justify-between gap-3 mb-3">
           <div>
             <h3 class="font-bold text-slate-900 text-base">⏬ ลดจุดปฏิบัติงานรายวัน</h3>
-            <p class="text-xs text-slate-600 mt-1">เลือกจุดที่งดปฏิบัติงานในวันที่กำหนด ระบบจะแสดง R (ลดจุด) ให้คนประจำที่ถูกจัดลงจุดนั้น จุดที่เลือกจะไม่แสดงเป็นจุดว่างและไม่ต้องขอสแปร์ โดยไม่ใช้ H หรือ L</p>
+            <p class="text-xs text-slate-600 mt-1">เลือกจุดที่งดปฏิบัติงานในวันที่กำหนด ระบบจะแสดง R ที่แถวจุดนั้น รวมถึงตำแหน่งว่าง จุดที่เลือกไม่ต้องขอสแปร์ การกดยืนยันจะบันทึกการลดจุดทันที</p>
           </div>
           <span class="text-[10px] bg-rose-100 text-rose-800 rounded px-2 py-1 font-bold whitespace-nowrap">เฉพาะ Admin</span>
         </div>
@@ -3065,6 +3062,6 @@
 
   <!-- Application Logic -->
   <script src="invoice.js?v=22"></script>
-  <script src="app.js?v=daily-reduction-2"></script>
+  <script src="app.js?v=daily-reduction-3"></script>
 </body>
 </html>
