@@ -1777,6 +1777,7 @@
                 <tr><th rowspan="2" class="border p-2">วันที่</th>
                   <th v-for="c in invoice.comparison.columns" :key="c.id+c.shift" colspan="2" class="border p-2">{{ c.name }} · {{ c.shift }}</th>
                   <th v-for="h in ['ตามแผนรวม','จริงรวม','ขาดจุด','R','รอสรุปยอด']" :key="h" rowspan="2" class="border p-2">{{ h }}</th>
+                  <th rowspan="2" class="border p-2">สถานะ</th>
                 </tr>
                 <tr><template v-for="c in invoice.comparison.columns" :key="c.id+c.shift"><th class="border p-1">แผน</th><th class="border p-1">จริง</th></template></tr>
               </thead>
@@ -1784,10 +1785,12 @@
                 <td class="border p-2">{{ formatDisplayDate(d.date) }}</td>
                 <template v-for="(c,i) in d.cells" :key="i"><td class="border p-1">{{ c.planned }}</td><td class="border p-1" :class="c.missing ? 'bg-amber-100' : ''">{{ c.actual }}</td></template>
                 <td v-for="k in ['planned','actual','missing','reduced','pending']" :key="k" class="border p-1">{{ d[k] }}</td>
+                <td class="border p-1" :class="d.pending ? 'bg-amber-100' : ''">{{ invoice.dayStatus(d) }}</td>
               </tr></tbody>
               <tfoot class="bg-sky-100 font-bold"><tr><td class="border p-2">รวม</td>
                 <template v-for="(c,i) in invoice.comparison.totals" :key="i"><td class="border p-1">{{ c.planned }}</td><td class="border p-1">{{ c.actual }}</td></template>
                 <td v-for="k in ['planned','actual','missing','reduced','pending']" :key="k" class="border p-1">{{ invoice.result.totals[k] }}</td>
+                <td class="border p-1"></td>
               </tr></tfoot>
             </table>
           </div>
@@ -1799,7 +1802,8 @@
           </div>
           <p class="text-xs text-slate-600 my-2">จำนวนจุดอ้างอิงแผนของแต่ละวัน รวมจุดที่ลด R ไว้ในยอดวางบิลเต็ม</p>
           <div v-for="d in invoice.result.daily" :key="d.date" class="text-xs border-b py-1 text-slate-600">
-            {{ formatDisplayDate(d.date) }} · {{ invoice.dayLabel(d) }} · มีคนลงจุด {{ d.actual }} · ขาด {{ d.missing }} · R {{ d.reduced }} · รอสรุปยอด {{ d.pending }}
+            {{ formatDisplayDate(d.date) }} · {{ invoice.dayLabel(d) }} · มีคนลงจุด {{ d.actual }} · ขาด {{ d.missing }} · R {{ d.reduced }} · รอสรุปยอด {{ d.pending }} ·
+            <b :class="d.pending ? 'text-amber-700' : 'text-emerald-700'">{{ invoice.dayStatus(d) }}</b>
           </div>
         </details>
         <div data-invoice-section="po" class="flex flex-wrap justify-between items-center gap-2">
@@ -1870,7 +1874,7 @@
               <table class="w-full text-sm border-collapse">
                 <thead class="bg-sky-100"><tr><th v-for="h in ['ตำแหน่งงานขาดจุด','ค่าบริการต่อคน','จำนวนวันขาดจุด','ค่าบริการต่อวัน','ยอดลดหนี้','หมายเหตุ']" :key="h" class="border p-2">{{ h }}</th></tr></thead>
                 <tbody>
-                  <tr v-if="!p.items.some(r => r.missing)" class="text-center"><td class="border p-2">-</td><td class="border">-</td><td class="border">0</td><td class="border">-</td><td class="border">0.00</td><td class="border">ไม่มีขาดจุด</td></tr>
+                  <tr v-if="!p.items.some(r => r.missing)" class="text-center"><td class="border p-2">-</td><td class="border">-</td><td class="border">0</td><td class="border">-</td><td class="border">0.00</td><td class="border">{{ p.totals.pending ? 'รอสรุปยอด '+p.totals.pending+' จุด' : 'ไม่มีขาดจุด' }}</td></tr>
                   <tr v-for="r in p.items.filter(r => r.missing)" :key="r.id" class="bg-red-50 text-center"><td class="border p-2">{{ r.name }}</td><td class="border">{{ invoice.money(r.rate) }}</td><td class="border">{{ r.missing }}</td><td class="border">{{ invoice.money(r.dailyRate) }}</td><td class="border">{{ invoice.money(r.deduction) }}</td><td class="border">ขาดจุด</td></tr>
                 </tbody>
                 <tfoot class="bg-sky-100 font-bold text-center"><tr><td class="border p-2">รวม</td><td class="border"></td><td class="border">{{ p.totals.missing }}</td><td class="border"></td><td class="border">{{ invoice.money(p.totals.deduction) }}</td><td class="border"></td></tr></tfoot>
@@ -3047,7 +3051,7 @@
   <script src="firebase-config.js"></script>
 
   <!-- Application Logic -->
-  <script src="invoice.js?v=18"></script>
+  <script src="invoice.js?v=19"></script>
   <script src="app.js?v=report-names-1"></script>
 </body>
 </html>

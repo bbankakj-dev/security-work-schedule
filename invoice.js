@@ -293,6 +293,12 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
           row.planned++;
           day.planned++;
           row.dates.add(d.dateString);
+          // A roster assignment is provisional until the shift has ended.
+          if (!shiftEnded(d.dateString,shift)) {
+            row.pending++; day.pending++; cell.pending++;
+            row.details.push({date:d.dateString,shift,code,reason:'รอสรุปยอด',status:'pending'});
+            return;
+          }
           if (removed.has(code)) {
             row.reduced++; day.reduced++; cell.reduced++;
             row.details.push({date:d.dateString,shift,code,reason:'R · วางบิลเต็ม',status:'reduced'});
@@ -300,10 +306,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
           }
           const s = byCode.get(code);
           if (s && ['regular','swapped_in','spare_in'].includes(s.kind)) { row.actual++; day.actual++; cell.actual++; }
-          else if (!shiftEnded(d.dateString,shift)) {
-            row.pending++; day.pending++; cell.pending++;
-            row.details.push({date:d.dateString,shift,code,reason:'รอสรุปยอด',status:'pending'});
-          } else {
+          else {
             row.missing++; day.missing++; cell.missing++;
             row.details.push({date:d.dateString,shift,code,reason:'ขาดจุด',status:'missing'});
           }
@@ -354,6 +357,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     const weekend = d.weekday === 6 ? 'วันเสาร์' : d.weekday === 0 ? 'วันอาทิตย์' : '';
     return weekend && d.planned < weekdayPlan ? `ลดจุด${weekend} เหลือ ${d.planned} จุด` : `ตามแผน ${d.planned} จุด`;
   };
+  const dayStatus = d => d.pending > 0 ? (d.actual || d.missing || d.reduced ? 'สรุปบางกะ · รอสรุปยอด' : 'ยังไม่สรุปยอด') : 'สรุปยอดแล้ว';
   const money = n => Number(n || 0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
   const escape = x => String(x ?? '').replace(/[&<>"']/g,c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const displayDate = s => String(s || '').split('-').reverse().join('/');
@@ -378,8 +382,8 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
       out.push(['รวม',...c.totals.flatMap(x => [x.planned,x.actual]),...['planned','actual','missing','reduced','pending'].map(k => result.value.totals[k])]);
     }
     if (!section || section === 'daily') {
-      out.push([],['2. ตรวจจุดรายวัน'],['วันที่','จุดตามแผน','มีคนลงจุด','ขาดจุด','R วางบิลเต็ม','รอสรุปยอด']);
-      result.value.daily.forEach(d => out.push([displayDate(d.date),d.planned,d.actual,d.missing,d.reduced,d.pending]));
+      out.push([],['2. ตรวจจุดรายวัน'],['วันที่','จุดตามแผน','มีคนลงจุด','ขาดจุด','R วางบิลเต็ม','รอสรุปยอด','สถานะ']);
+      result.value.daily.forEach(d => out.push([displayDate(d.date),d.planned,d.actual,d.missing,d.reduced,d.pending,dayStatus(d)]));
     }
     if (!section || section === 'po' || section.startsWith('po:')) {
       out.push([],['3. สรุปยอดวางบิลแยก PO']);
@@ -407,7 +411,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
         out.push([],['PO '+p.number,p.name+' · '+p.totals.qty+' คน · '+periodLabel(p)],
           ['ตำแหน่งงานขาดจุด','ค่าบริการต่อคน','จำนวนวันขาดจุด','ค่าบริการต่อวัน','ยอดลดหนี้','หมายเหตุ']);
         const missing = p.items.filter(r => r.missing > 0);
-        if (!missing.length) out.push(['-',0,0,0,0,'ไม่มีขาดจุด']);
+        if (!missing.length) out.push(['-',0,0,0,0,p.totals.pending ? 'รอสรุปยอด '+p.totals.pending+' จุด' : 'ไม่มีขาดจุด']);
         missing.forEach(r => out.push([r.name,Number(r.rate),r.missing,r.dailyRate,r.deduction,'ขาดจุด']));
         out.push(['รวม','',p.totals.missing,'',p.totals.deduction,''],
           ['สรุปยอดวางบิลค่าบริการและลดหนี้'],['ใบวางบิลค่าบริการ',p.totals.gross],
@@ -618,6 +622,6 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
   }
   const thaiDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '') ? s.slice(8,10)+'/'+s.slice(5,7)+'/'+(Number(s.slice(0,4))+543) : '-';
   const periodLabel = p => { const w = p.window || poWindow(p); return thaiDate(w.start)+' - '+thaiDate(w.end); };
-  return {thaiDate,periodLabel,unmappedSlots,mappingSummary,confirmMappings,selectedMonth,outputPo,outputSection,billingMonth,setPeriod,resetPeriod,reportDays,lines,purchaseOrders,poNumber,addPo,renewPo,renewalStart,poWindow,expiryLabel,removePo,addLine,removeLine,mapping,confirmed,saved,message,loaded,busy,note,slots,slotId,invalidate,markDirty,isFinal,initialize,save,result,poTotals,comparison,dayLabel,money,
+  return {dayStatus,thaiDate,periodLabel,unmappedSlots,mappingSummary,confirmMappings,selectedMonth,outputPo,outputSection,billingMonth,setPeriod,resetPeriod,reportDays,lines,purchaseOrders,poNumber,addPo,renewPo,renewalStart,poWindow,expiryLabel,removePo,addLine,removeLine,mapping,confirmed,saved,message,loaded,busy,note,slots,slotId,invalidate,markDirty,isFinal,initialize,save,result,poTotals,comparison,dayLabel,money,
     emailText,printReport,exportCsv,exportExcel,copyEmail,dataReady};
 }
