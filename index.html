@@ -1737,7 +1737,7 @@
             </label>
           </div>
           <div class="flex flex-wrap gap-2">
-            <label class="text-sm">เลือก PO สำหรับส่งออก / พิมพ์
+            <label class="text-sm">เลือก PO สำหรับส่งออก / พิมพ์ทุกหัวข้อ
               <select v-model="invoice.outputPo" class="border rounded p-2">
                 <option value="">ทุก PO</option>
                 <option v-for="p in invoice.poTotals" :key="p.po" :value="p.po">{{ p.number }} · {{ p.name }}</option>
@@ -3048,7 +3048,7 @@
   <script src="firebase-config.js"></script>
 
   <!-- Application Logic -->
-  <script src="invoice.js?v=16"></script>
+  <script src="invoice.js?v=17"></script>
   <script src="app.js?v=report-names-1"></script>
 </body>
 </html>

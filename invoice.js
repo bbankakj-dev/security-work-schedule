@@ -41,6 +41,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
   const purchaseOrders = ref(defaultPos.map(p => ({...p,cycle:p.id === '4900379027' ? '1-end' : '23-22',start:'',end:''})));
   const selectedMonth = ref('');
   const outputPo = ref('');
+  const reportScope = ref('');
   const customPeriods = ref({});
   const billingMonth = computed(() => selectedMonth.value || days.value.at(-1)?.dateString.slice(0,7) || '');
   function setPeriod(id, field, value) {
@@ -245,11 +246,12 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     return null;
   }
   const result = computed(() => {
-    const rows = new Map(lines.value.map(l => [l.id,{...l,planned:0,actual:0,missing:0,reduced:0,pending:0,
+    const rows = new Map(lines.value.filter(l => !reportScope.value || l.po === reportScope.value).map(l => [l.id,{...l,planned:0,actual:0,missing:0,reduced:0,pending:0,
       denominator:0,dates:new Set(),details:[]}]));
     const issues = [];
     const daily = [];
-    const selectedDays = reportDays();
+    const selectedDays = reportDays().filter(d => !reportScope.value ||
+      activeOn(purchaseOrders.value.find(p => p.id === reportScope.value), d.dateString));
     selectedDays.forEach(d => {
       const ctx = cycleContext(cycleId(d.date));
       if (!ctx) { issues.push('ไม่มีตาราง ' + d.dateString); return; }
@@ -262,6 +264,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
         groups(d.date,shift).forEach(g => (codes[shift][g.key] || []).slice(0,g.count).forEach(code => {
           const baseId = slotId({code,defaultId:fallback(g.key,code)});
           const line = lineOnDate(baseId,d.dateString);
+          if (reportScope.value && line?.po !== reportScope.value) return;
           const id = line?.id;
           const row = rows.get(id);
           if (!row) {
@@ -342,6 +345,13 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     return `${!isFinal() ? 'ร่างสำหรับตรวจสอบ\n' : ''}เรื่อง ใบสรุปยอดวางบิล Continental Tyres\n\nเรียน ฝ่ายบัญชี\n\nขอให้ดำเนินการออกบิลค่าบริการรักษาความปลอดภัย รอบ ${days.value.length ? displayDate(days.value[0].dateString)+' ถึง '+displayDate(days.value[days.value.length-1].dateString) : '-'}\n\n${p}\n\nรวมยอดวางบิล ${money(result.value.totals.net)} บาท\n\nขอบคุณครับ`;
   });
   function reportRows(section = '') {
+    if (!section.startsWith('allpo:')) return buildReportRows(section);
+    const previous = reportScope.value;
+    reportScope.value = section.slice(6);
+    try { return buildReportRows(''); }
+    finally { reportScope.value = previous; }
+  }
+  function buildReportRows(section = '') {
     const out = [['สรุปยอดวางบิล Continental Tyres'],['ช่วงวันที่',days.value.length ? displayDate(days.value[0].dateString) : '',days.value.length ? displayDate(days.value[days.value.length-1].dateString) : '']];
     if (!section || section === 'comparison') {
       const c = comparison.value;
@@ -399,6 +409,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     return section ? all.filter(el => el.dataset.invoiceSection === section) : all;
   }
   function screenPrint(section) {
+    if (section.startsWith('allpo:')) return '';
     const parts = screenParts(section);
     if (!parts.length) return '';
     function copy(el) {
@@ -508,7 +519,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     return billingReportName(section) + '.' + extension;
   }
   function outputSection() {
-    return outputPo.value ? 'po:' + outputPo.value : '';
+    return outputPo.value ? 'allpo:' + outputPo.value : '';
   }
   function billingReportName(section = '') {
     const names = {comparison:'สรุปยอดจริงเทียบสัญญา',daily:'ตรวจจุดรายวัน',po:'สรุปยอดวางบิลแยก PO',
@@ -516,6 +527,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     let topic = names[section] || 'รวม';
     if (section.startsWith('po:')) topic = 'สรุปยอดวางบิล PO ' + poNumber(section.slice(3));
     if (section.startsWith('credit:')) topic = 'ใบลดหนี้ขาดจุด PO ' + poNumber(section.slice(7));
+    if (section.startsWith('allpo:')) topic = 'รวม PO ' + poNumber(section.slice(6));
     const dates = reportDays();
     const poId = section.startsWith('po:') ? section.slice(3) : section.startsWith('credit:') ? section.slice(7) : '';
     const po = purchaseOrders.value.find(p => p.id === poId);
