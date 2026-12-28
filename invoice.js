@@ -459,9 +459,26 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     }
     return parts.map(copy).filter(Boolean).map(el => {
       const table = el.querySelector('table');
-      if (table && el.dataset.invoiceSection === 'comparison') splitComparisonTable(table);
+      if (table && el.dataset.invoiceSection === 'comparison') fitComparisonTable(table);
       return el.outerHTML;
     }).join('');
+  }
+  function fitComparisonTable(table) {
+    table.classList.add('print-comparison-single');
+    const rows = [...table.tBodies].flatMap(body => [...body.rows]);
+    rows.forEach(row => {
+      const status = row.cells[row.cells.length-1];
+      if (status) status.textContent = status.textContent.includes('รอสรุป') || status.textContent.includes('ยังไม่') ? 'รอสรุป' : 'สรุปแล้ว';
+    });
+    const n = rows[0]?.cells.length;
+    if (!n || n < 3) return;
+    const cols = document.createElement('colgroup');
+    for (let i=0;i<n;i++) {
+      const col = document.createElement('col');
+      col.style.width = (i === 0 ? 6 : i === n-1 ? 5 : 89/(n-2))+'%';
+      cols.appendChild(col);
+    }
+    table.prepend(cols);
   }
   function splitComparisonTable(table) {
     const head = table.tHead;
@@ -572,6 +589,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     const visual = screenPrint(section);
     frame.srcdoc = '<!doctype html><html lang="th"><meta charset="utf-8"><title>สรุปยอดวางบิล</title><style>*{box-sizing:border-box;print-color-adjust:exact;-webkit-print-color-adjust:exact}body{font:12px Arial,sans-serif;margin:0;max-width:100%}table{border-collapse:collapse;width:100%!important;max-width:100%;table-layout:fixed}td,th{white-space:normal!important;overflow-wrap:anywhere;word-break:normal;padding:3px!important;font-size:10px!important}td{border:0}.data-row td{border:1px solid #bbb}.heading-row{font-weight:bold}.print-comparison-part{margin:8px 0 16px;break-before:auto}thead{display:table-header-group}tr{break-inside:avoid} @page{size:A4 landscape;margin:10mm}</style><body>'+(visual || '<table>'+html+'</table>')+'</body></html>';
     frame.srcdoc = frame.srcdoc.replace('<title>สรุปยอดวางบิล</title>', '<title>'+escape(name)+'</title>');
+    frame.srcdoc = frame.srcdoc.replace('</style>', '.print-comparison-single th,.print-comparison-single td{font-size:7px!important;padding:1px!important;line-height:1.15;white-space:normal!important;overflow-wrap:anywhere}.print-comparison-single{width:100%!important;table-layout:fixed;border-collapse:collapse}</style>');
     document.body.appendChild(frame);
   }
   function exportCsv(section = '') {
