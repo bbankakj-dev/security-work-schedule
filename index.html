@@ -1732,11 +1732,24 @@
         <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-wrap justify-between items-center gap-3">
           <div>
             <h2 class="font-bold text-lg text-slate-800">สรุปยอดวางบิล Continental Tyres</h2>
-            <p class="text-sm text-slate-600">รอบ {{ formatDisplayDate(currentCycleDays[0]?.dateString) }} ถึง {{ formatDisplayDate(currentCycleDays[currentCycleDays.length - 1]?.dateString) }} · อ้างอิงรอบตารางเวรที่เลือก</p>
+            <label class="text-sm text-slate-600">เดือนวางบิล
+              <input type="month" :value="invoice.billingMonth" @change="invoice.selectedMonth = $event.target.value" class="border rounded p-1">
+            </label>
           </div>
           <div class="flex flex-wrap gap-2">
             <button @click="invoice.exportExcel()" class="bg-emerald-700 text-white rounded-lg px-3 py-2 font-semibold">Export รวม</button>
             <button @click="invoice.printReport()" class="bg-amber-500 text-slate-950 rounded-lg px-3 py-2 font-semibold">พิมพ์รวม / PDF</button>
+          </div>
+        </div>
+        <div class="bg-sky-50 border border-sky-200 rounded-lg p-3 space-y-2">
+          <h3 class="font-bold">ช่วงวางบิลแยก PO</h3>
+          <div v-for="p in invoice.purchaseOrders" :key="p.id" class="flex flex-wrap items-center gap-2 text-sm">
+            <b>{{ p.number || 'PO ใหม่' }} · {{ p.name }}</b>
+            <span>{{ formatDisplayDate(invoice.poWindow(p).start) }} ถึง {{ formatDisplayDate(invoice.poWindow(p).end) }} ({{ invoice.poWindow(p).count }} วัน)</span>
+            <label>เริ่ม <input type="date" :value="invoice.poWindow(p).start" @change="invoice.setPeriod(p.id,'start',$event.target.value)" class="border rounded p-1"></label>
+            <label>ถึง <input type="date" :value="invoice.poWindow(p).end" @change="invoice.setPeriod(p.id,'end',$event.target.value)" class="border rounded p-1"></label>
+            <button @click="invoice.resetPeriod(p.id)" class="text-blue-700 underline">คืนค่าตามรอบ PO</button>
+            <span v-if="invoice.expiryLabel(p)" class="text-amber-700">{{ invoice.expiryLabel(p) }}</span>
           </div>
         </div>
         <div v-if="!invoice.dataReady()" class="bg-amber-100 p-3 rounded-lg">กำลังรอข้อมูลตารางและสแปร์ รายงานอาจยังไม่ครบ</div>
@@ -1878,7 +1891,7 @@
         </details>
         <details class="bg-white rounded-xl border border-slate-200 p-4">
           <summary class="font-bold cursor-pointer">แก้ไข PO ตำแหน่ง ราคา จำนวน และการจับคู่จุด</summary>
-          <p class="text-sm text-slate-600 my-2">ค่าเริ่มต้นมาจาก Draft ให้ตรวจรหัสจุดของ Guard, Fire Man และตำแหน่งอื่นกับ PO ก่อนยืนยัน การเปลี่ยนค่ามีผลต่อรายงานทุกเดือน</p>
+          <p class="text-sm text-slate-600 my-2">กำหนดวันเริ่มและสิ้นสุดสัญญาแยกจากรอบวางบิล เมื่อต่ออายุให้สร้าง PO ใหม่จากเดิมเพื่อเก็บประวัติราคาและจำนวนเดิมไว้</p>
           <h4 class="font-bold mt-3">สรุปจำนวนและค่าบริการแยก PO</h4>
           <div class="overflow-x-auto">
             <table class="w-full text-sm border-collapse my-2">
@@ -1892,9 +1905,15 @@
             </table>
           </div>
           <div class="space-y-2">
-            <div v-for="p in invoice.purchaseOrders" :key="p.id" class="flex flex-wrap gap-2 items-center">
+            <div v-for="p in invoice.purchaseOrders" :key="p.id" class="flex flex-wrap gap-2 items-center border rounded-lg p-2">
               <label>เลข PO <input v-model.trim="p.number" @input="invoice.invalidate()" class="border rounded p-1 w-36"></label>
               <label>ชื่อ PO <input v-model.trim="p.name" @input="invoice.invalidate()" class="border rounded p-1 w-32"></label>
+              <label>เริ่มสัญญา <input type="date" v-model="p.start" @change="p.previous ? invoice.renewalStart(p) : invoice.invalidate()" class="border rounded p-1"></label>
+              <label>สิ้นสุดสัญญา <input type="date" v-model="p.end" @change="invoice.invalidate()" class="border rounded p-1"></label>
+              <label>รอบวางบิล <select v-model="p.cycle" @change="invoice.invalidate()" class="border rounded p-1">
+                <option value="23-22">23–22</option><option value="1-end">1–สิ้นเดือน</option>
+              </select></label>
+              <button @click="invoice.renewPo(p.id)" class="bg-blue-700 text-white rounded px-3 py-1">สร้าง PO ใหม่จากเดิม</button>
               <button @click="invoice.removePo(p.id)" class="text-red-700 underline">ลบ PO</button>
             </div>
             <button @click="invoice.addPo()" class="bg-slate-100 border rounded px-3 py-1">เพิ่ม PO</button>
@@ -3023,7 +3042,7 @@
   <script src="firebase-config.js"></script>
 
   <!-- Application Logic -->
-  <script src="invoice.js?v=14"></script>
+  <script src="invoice.js?v=15"></script>
   <script src="app.js?v=report-names-1"></script>
 </body>
 </html>

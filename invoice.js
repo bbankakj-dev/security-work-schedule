@@ -38,7 +38,22 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     {id:'4900377008',number:'4900377008',name:'MC'},
     {id:'4900379027',number:'4900379027',name:'Fire Man / Guard'}
   ];
-  const purchaseOrders = ref(defaultPos.map(p => ({...p})));
+  const purchaseOrders = ref(defaultPos.map(p => ({...p,cycle:p.id === '4900379027' ? '1-end' : '23-22',start:'',end:''})));
+  const selectedMonth = ref('');
+  const customPeriods = ref({});
+  const billingMonth = computed(() => selectedMonth.value || days.value.at(-1)?.dateString.slice(0,7) || '');
+  function setPeriod(id, field, value) {
+    const key = billingMonth.value;
+    const current = customPeriods.value[key]?.[id] || poWindow(purchaseOrders.value.find(p => p.id === id));
+    customPeriods.value = {...customPeriods.value,[key]:{...customPeriods.value[key],[id]:{...current,[field]:value}}};
+    invalidate();
+  }
+  function resetPeriod(id) {
+    const current = {...customPeriods.value[billingMonth.value]};
+    delete current[id];
+    customPeriods.value = {...customPeriods.value,[billingMonth.value]:current};
+    invalidate();
+  }
   const poNumber = id => purchaseOrders.value.find(p => p.id === id)?.number || id;
   let nextId = 0;
   const newId = prefix => prefix + '-' + Date.now() + '-' + (++nextId);
@@ -57,7 +72,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
   };
   const slots = computed(() => {
     const map = new Map();
-    days.value.forEach(d => ['D','N'].forEach(shift => groups(d.date, shift).forEach(g => {
+    reportDays().forEach(d => ['D','N'].forEach(shift => groups(d.date, shift).forEach(g => {
       (codes[shift][g.key] || []).slice(0,g.count).forEach(code => {
         if (!map.has(code)) map.set(code,{code,shift,group:g.key,label:g.label,defaultId:fallback(g.key,code)});
       });
@@ -76,11 +91,73 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
   };
   const invalidate = () => { confirmed.value = false; markDirty(); };
   function addPo() {
-    purchaseOrders.value.push({id:newId('po'),number:'',name:''});
+    purchaseOrders.value.push({id:newId('po'),number:'',name:'',cycle:'23-22',start:'',end:''});
     invalidate();
   }
+  function renewPo(id) {
+    const old = purchaseOrders.value.find(p => p.id === id);
+    if (!old) return;
+    if (purchaseOrders.value.some(p => p.previous === id)) { message.value = 'PO นี้มีรายการต่ออายุแล้ว'; return; }
+    const next = newId('po');
+    purchaseOrders.value.push({...old,id:next,number:'',start:'',end:'',previous:id,previousEnd:old.end || ''});
+    lines.value.filter(l => l.po === id).forEach(l =>
+      lines.value.push({...l,id:newId('line'),po:next,sourceId:l.id}));
+    invalidate();
+  }
+  function renewalStart(p) {
+    const old = purchaseOrders.value.find(x => x.id === p.previous);
+    if (old && p.start) {
+      const d = new Date(p.start+'T12:00:00');
+      d.setDate(d.getDate()-1);
+      old.end = iso(d);
+    }
+    invalidate();
+  }
+  function expiryLabel(p) {
+    if (!p.end) return '';
+    const now = new Date();
+    const today = Date.UTC(now.getFullYear(),now.getMonth(),now.getDate());
+    const end = new Date(p.end+'T12:00:00');
+    const left = Math.round((Date.UTC(end.getFullYear(),end.getMonth(),end.getDate())-today)/86400000);
+    return left < 0 ? 'หมดอายุแล้ว' : left <= 7 ? 'ใกล้หมดอายุ '+left+' วัน' : left <= 30 ? 'จะหมดอายุใน '+left+' วัน' : '';
+  }
+  function iso(d) {
+    return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  }
+  function poWindow(p) {
+    const [y,month] = billingMonth.value.split('-').map(Number);
+    if (!y || !month) return {start:'',end:'',count:0};
+    const m=month-1, custom=customPeriods.value[billingMonth.value]?.[p?.id];
+    const start = custom?.start ? new Date(custom.start+'T12:00:00') : p?.cycle === '1-end' ? new Date(y,m,1) : new Date(y,m-1,23);
+    const end = custom?.end ? new Date(custom.end+'T12:00:00') : p?.cycle === '1-end' ? new Date(y,m+1,0) : new Date(y,m,22);
+    if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || end < start) return {start:'',end:'',count:0};
+    const count = Math.round((Date.UTC(end.getFullYear(),end.getMonth(),end.getDate()) -
+      Date.UTC(start.getFullYear(),start.getMonth(),start.getDate()))/86400000)+1;
+    return {start:iso(start),end:iso(end),count};
+  }
+  function activeOn(p, date) {
+    if (!p) return false;
+    const w=poWindow(p);
+    return date >= w.start && date <= w.end && (!p.start || date >= p.start) && (!p.end || date <= p.end);
+  }
+  function reportDays() {
+    const windows = purchaseOrders.value.map(poWindow).filter(w => w.count > 0 && w.count <= 62);
+    if (!windows.length) return [];
+    const start = new Date(windows.map(w => w.start).sort()[0]+'T12:00:00');
+    const end = new Date(windows.map(w => w.end).sort().at(-1)+'T12:00:00');
+    const out=[];
+    for (let d=new Date(start); d <= end; d.setDate(d.getDate()+1)) {
+      if (purchaseOrders.value.some(p => activeOn(p,iso(d)))) out.push({date:new Date(d),dateString:iso(d)});
+    }
+    return out;
+  }
   function removePo(id) {
+    const removed = purchaseOrders.value.find(p => p.id === id);
     if (lines.value.some(l => l.po === id)) { message.value = 'กรุณาย้ายตำแหน่งออกจาก PO นี้ก่อน'; return; }
+    if (removed?.previous) {
+      const old = purchaseOrders.value.find(p => p.id === removed.previous);
+      if (old) old.end = removed.previousEnd || '';
+    }
     purchaseOrders.value = purchaseOrders.value.filter(p => p.id !== id);
     invalidate();
   }
@@ -98,10 +175,11 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     result.value.issues.length === 0 && result.value.totals.pending === 0;
   function applyConfig(c) {
     if (!c || !Array.isArray(c.lines)) return;
+    customPeriods.value = c.customPeriods || {};
     purchaseOrders.value = Array.isArray(c.purchaseOrders) && c.purchaseOrders.length
-      ? c.purchaseOrders.map(p => ({...p})) : defaultPos.map(p => ({...p}));
+      ? c.purchaseOrders.map(p => ({...p,cycle:p.cycle || '23-22',start:p.start || '',end:p.end || ''})) : defaultPos.map(p => ({...p,cycle:'23-22',start:'',end:''}));
     lines.value = c.lines.filter(l => l && l.id).map(l => ({
-      id:l.id,name:String(l.name || ''),po:l.po,qty:Math.max(0,Number(l.qty)||0),rate:Math.max(0,Number(l.rate)||0)
+      id:l.id,sourceId:l.sourceId || '',name:String(l.name || ''),po:l.po,qty:Math.max(0,Number(l.qty)||0),rate:Math.max(0,Number(l.rate)||0)
     }));
     mapping.value = c.mapping && typeof c.mapping === 'object' ? {...c.mapping} : {};
     confirmed.value = c.confirmed === true;
@@ -132,22 +210,46 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
       !Number.isInteger(Number(x.qty)) || Number(x.qty)<0)) {
       message.value = 'จำนวนและราคาต้องเป็นตัวเลขที่ถูกต้อง'; return;
     }
+    if (purchaseOrders.value.some(p => (p.start && p.end && p.start > p.end) ||
+      (p.previous && (!p.start || !purchaseOrders.value.some(o => o.id === p.previous && o.end && o.end < p.start))))) {
+      message.value = 'กรุณาตรวจวันเริ่มและวันสิ้นสุด PO ใหม่และเดิมไม่ให้ทับกัน'; return;
+    }
+    if (purchaseOrders.value.some(p => !poWindow(p).count || poWindow(p).count > 62)) {
+      message.value = 'กรุณาระบุช่วงวางบิลที่ถูกต้อง ไม่เกิน 62 วันต่อ PO'; return;
+    }
     busy.value = true;
     const versionToSave = editVersion;
     try {
-      await saveConfig(JSON.parse(JSON.stringify({lines:lines.value,purchaseOrders:purchaseOrders.value,mapping:mapping.value,confirmed:confirmed.value,note:note.value})));
+      await saveConfig(JSON.parse(JSON.stringify({lines:lines.value,purchaseOrders:purchaseOrders.value,mapping:mapping.value,confirmed:confirmed.value,note:note.value,customPeriods:customPeriods.value})));
       saved.value = editVersion === versionToSave;
       message.value = saved.value ? 'บันทึกการตั้งค่าแล้ว' : 'บันทึกแล้ว แต่มีการเปลี่ยนแปลงเพิ่มเติม กรุณาบันทึกอีกครั้ง';
     } catch (e) { message.value = 'บันทึกไม่สำเร็จ กรุณาลองอีกครั้ง'; }
     finally { busy.value = false; }
   }
   const round = n => Math.round((n + Number.EPSILON)*100)/100;
+  function lineOnDate(id, date) {
+    let line = lines.value.find(l => l.id === id);
+    const seen = new Set();
+    while (line?.sourceId && !seen.has(line.id)) {
+      seen.add(line.id);
+      line = lines.value.find(l => l.id === line.sourceId) || line;
+    }
+    seen.clear();
+    while (line && !seen.has(line.id)) {
+      seen.add(line.id);
+      const po = purchaseOrders.value.find(p => p.id === line.po);
+      if (activeOn(po,date)) return line;
+      line = lines.value.find(l => l.sourceId === line.id);
+    }
+    return null;
+  }
   const result = computed(() => {
     const rows = new Map(lines.value.map(l => [l.id,{...l,planned:0,actual:0,missing:0,reduced:0,pending:0,
       denominator:0,dates:new Set(),details:[]}]));
     const issues = [];
     const daily = [];
-    days.value.forEach(d => {
+    const selectedDays = reportDays();
+    selectedDays.forEach(d => {
       const ctx = cycleContext(cycleId(d.date));
       if (!ctx) { issues.push('ไม่มีตาราง ' + d.dateString); return; }
       const idx = dayNumber(d.date.getFullYear(),d.date.getMonth(),d.date.getDate()) - ctx.startDayNum;
@@ -157,9 +259,14 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
         const byCode = new Map(b.slots.map(s => [s.dailywork,s]));
         const removed = new Set(reductions(d.dateString,shift));
         groups(d.date,shift).forEach(g => (codes[shift][g.key] || []).slice(0,g.count).forEach(code => {
-          const id = slotId({code,defaultId:fallback(g.key,code)});
+          const baseId = slotId({code,defaultId:fallback(g.key,code)});
+          const line = lineOnDate(baseId,d.dateString);
+          const id = line?.id;
           const row = rows.get(id);
-          if (!row) { issues.push('ยังไม่กำหนดประเภท ' + code); return; }
+          if (!row) {
+            if (!baseId) issues.push('ยังไม่กำหนดประเภท ' + code);
+            return;
+          }
           const cell = day.breakdown[id + ':' + shift] ||= {planned:0,actual:0,missing:0,reduced:0,pending:0};
           cell.planned++;
           row.planned++;
@@ -184,14 +291,15 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
       daily.push(day);
     });
     const items = [...rows.values()].map(r => {
-      // ใช้จำนวนวันปฏิทินทั้งรอบ 23–22 เป็นตัวหารเดียวกันทุกตำแหน่ง
-      const denominator = days.value.length;
-      if (Number(r.qty) > 0 && r.dates.size === 0) issues.push('ยังไม่ได้จับคู่จุด: ' + r.name);
+      const po = purchaseOrders.value.find(p => p.id === r.po);
+      const denominator = poWindow(po).count;
+      const activeDays = selectedDays.filter(d => activeOn(po,d.dateString)).length;
+      if (activeDays && Number(r.qty) > 0 && r.dates.size === 0) issues.push('ยังไม่ได้จับคู่จุด: ' + r.name);
       const deduction = denominator ? round(Number(r.rate)*r.missing/denominator) : 0;
-      const gross = round(Number(r.rate)*Number(r.qty));
-      return {...r,dates:undefined,denominator,gross,dailyRate:denominator ? Number(r.rate)/denominator : 0,
+      const gross = denominator ? round(Number(r.rate)*Number(r.qty)*activeDays/denominator) : 0;
+      return {...r,dates:undefined,denominator,activeDays,gross,dailyRate:denominator ? Number(r.rate)/denominator : 0,
         deduction,net:round(gross-deduction)};
-    });
+    }).filter(r => r.activeDays > 0);
     const totals = items.reduce((a,r) => {
       ['qty','planned','actual','missing','reduced','pending','gross','deduction','net'].forEach(k => a[k] += Number(r[k]));
       return a;
@@ -205,8 +313,8 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
       ['qty','planned','actual','missing','reduced','pending','gross','deduction','net'].forEach(k => a[k] += Number(r[k]));
       return a;
     },{qty:0,planned:0,actual:0,missing:0,reduced:0,pending:0,gross:0,deduction:0,net:0});
-    return {po,number:p.number,name:p.name,items,totals};
-  }));
+    return {po,number:p.number,name:p.name,window:poWindow(p),items,totals};
+  }).filter(p => p.items.length));
   const comparison = computed(() => {
     const columns = lines.value.flatMap(l => ['D','N'].filter(shift =>
       result.value.daily.some(d => d.breakdown[l.id+':'+shift]?.planned)
@@ -404,8 +512,11 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     let topic = names[section] || 'รวม';
     if (section.startsWith('po:')) topic = 'สรุปยอดวางบิล PO ' + poNumber(section.slice(3));
     if (section.startsWith('credit:')) topic = 'ใบลดหนี้ขาดจุด PO ' + poNumber(section.slice(7));
-    const dates = days.value;
-    return reportName('สรุปวางบิล Continental Tyres', topic, dates[0]?.dateString, dates[dates.length-1]?.dateString);
+    const dates = reportDays();
+    const poId = section.startsWith('po:') ? section.slice(3) : section.startsWith('credit:') ? section.slice(7) : '';
+    const po = purchaseOrders.value.find(p => p.id === poId);
+    const w = po ? poWindow(po) : null;
+    return reportName('สรุปวางบิล Continental Tyres', topic, w?.start || dates[0]?.dateString, w?.end || dates[dates.length-1]?.dateString);
   }
   function exportExcel(section = '') {
     const enc = new TextEncoder();
@@ -471,6 +582,6 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     try { await navigator.clipboard.writeText(emailText.value); message.value='คัดลอกข้อความแล้ว'; }
     catch (e) { message.value='คัดลอกข้อความอัตโนมัติไม่ได้ กรุณาเลือกข้อความในช่องอีเมล'; }
   }
-  return {lines,purchaseOrders,poNumber,addPo,removePo,addLine,removeLine,mapping,confirmed,saved,message,loaded,busy,note,slots,slotId,invalidate,markDirty,isFinal,initialize,save,result,poTotals,comparison,dayLabel,money,
+  return {selectedMonth,billingMonth,setPeriod,resetPeriod,reportDays,lines,purchaseOrders,poNumber,addPo,renewPo,renewalStart,poWindow,expiryLabel,removePo,addLine,removeLine,mapping,confirmed,saved,message,loaded,busy,note,slots,slotId,invalidate,markDirty,isFinal,initialize,save,result,poTotals,comparison,dayLabel,money,
     emailText,printReport,exportCsv,exportExcel,copyEmail,dataReady};
 }
