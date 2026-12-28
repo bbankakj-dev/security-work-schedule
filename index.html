@@ -1737,8 +1737,14 @@
             </label>
           </div>
           <div class="flex flex-wrap gap-2">
-            <button @click="invoice.exportExcel()" class="bg-emerald-700 text-white rounded-lg px-3 py-2 font-semibold">Export รวม</button>
-            <button @click="invoice.printReport()" class="bg-amber-500 text-slate-950 rounded-lg px-3 py-2 font-semibold">พิมพ์รวม / PDF</button>
+            <label class="text-sm">เลือก PO สำหรับส่งออก / พิมพ์
+              <select v-model="invoice.outputPo" class="border rounded p-2">
+                <option value="">ทุก PO</option>
+                <option v-for="p in invoice.poTotals" :key="p.po" :value="p.po">{{ p.number }} · {{ p.name }}</option>
+              </select>
+            </label>
+            <button @click="invoice.exportExcel(invoice.outputSection())" class="bg-emerald-700 text-white rounded-lg px-3 py-2 font-semibold">Export {{ invoice.outputPo ? 'PO ที่เลือก' : 'รวม' }}</button>
+            <button @click="invoice.printReport(invoice.outputSection())" class="bg-amber-500 text-slate-950 rounded-lg px-3 py-2 font-semibold">พิมพ์ {{ invoice.outputPo ? 'PO ที่เลือก' : 'รวม' }} / PDF</button>
           </div>
         </div>
         <div class="bg-sky-50 border border-sky-200 rounded-lg p-3 space-y-2">
@@ -3042,7 +3048,7 @@
   <script src="firebase-config.js"></script>
 
   <!-- Application Logic -->
-  <script src="invoice.js?v=15"></script>
+  <script src="invoice.js?v=16"></script>
   <script src="app.js?v=report-names-1"></script>
 </body>
 </html>

@@ -40,6 +40,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
   ];
   const purchaseOrders = ref(defaultPos.map(p => ({...p,cycle:p.id === '4900379027' ? '1-end' : '23-22',start:'',end:''})));
   const selectedMonth = ref('');
+  const outputPo = ref('');
   const customPeriods = ref({});
   const billingMonth = computed(() => selectedMonth.value || days.value.at(-1)?.dateString.slice(0,7) || '');
   function setPeriod(id, field, value) {
@@ -506,6 +507,9 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
   function reportFilename(section, extension) {
     return billingReportName(section) + '.' + extension;
   }
+  function outputSection() {
+    return outputPo.value ? 'po:' + outputPo.value : '';
+  }
   function billingReportName(section = '') {
     const names = {comparison:'สรุปยอดจริงเทียบสัญญา',daily:'ตรวจจุดรายวัน',po:'สรุปยอดวางบิลแยก PO',
       formula:'วิธีคำนวณลดหนี้',shortages:'รายละเอียดจุดขาดและลดจุด',credit:'ใบลดหนี้ขาดจุด'};
@@ -582,6 +586,6 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     try { await navigator.clipboard.writeText(emailText.value); message.value='คัดลอกข้อความแล้ว'; }
     catch (e) { message.value='คัดลอกข้อความอัตโนมัติไม่ได้ กรุณาเลือกข้อความในช่องอีเมล'; }
   }
-  return {selectedMonth,billingMonth,setPeriod,resetPeriod,reportDays,lines,purchaseOrders,poNumber,addPo,renewPo,renewalStart,poWindow,expiryLabel,removePo,addLine,removeLine,mapping,confirmed,saved,message,loaded,busy,note,slots,slotId,invalidate,markDirty,isFinal,initialize,save,result,poTotals,comparison,dayLabel,money,
+  return {selectedMonth,outputPo,outputSection,billingMonth,setPeriod,resetPeriod,reportDays,lines,purchaseOrders,poNumber,addPo,renewPo,renewalStart,poWindow,expiryLabel,removePo,addLine,removeLine,mapping,confirmed,saved,message,loaded,busy,note,slots,slotId,invalidate,markDirty,isFinal,initialize,save,result,poTotals,comparison,dayLabel,money,
     emailText,printReport,exportCsv,exportExcel,copyEmail,dataReady};
 }
