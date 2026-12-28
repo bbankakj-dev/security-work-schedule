@@ -1,3 +1,19 @@
+// Shared report names for downloads and browser print dialogs.
+function reportName(page, topic, start, end) {
+  const date = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) ? String(s).split('-').reverse().join('-') : '';
+  return [page, topic, date(start), date(end) && end !== start ? date(end) : '']
+    .filter(Boolean).join(' - ').replace(/[<>:"/\\|?*]/g,'-');
+}
+function printNamedReport(name, print = () => window.print()) {
+  const original = document.title;
+  document.title = name;
+  const restore = () => {
+    document.title = original;
+    window.removeEventListener('afterprint', restore);
+  };
+  window.addEventListener('afterprint', restore);
+  try { print(); } catch (e) { restore(); throw e; }
+}
 // Monthly service billing. Contract quantities are independent of roster headcount.
 function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayNumber, groups,
   codes, board, reductions, shiftEnded, loadConfig, saveConfig, dataReady }) {
@@ -335,12 +351,16 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
       return '<td style="background:#'+colors[tone]+';color:'+(tone === 3 ? '#fff' : '#172b42')+'">'+escape(formatted)+'</td>';
     }).join('')+'</tr>').join('');
     const frame = document.createElement('iframe');
+    const originalTitle = document.title;
+    const name = billingReportName(section);
+    document.title = name;
     printFrame = frame;
     frame.title = 'สรุปยอดวางบิลสำหรับพิมพ์';
     frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:100vw;height:100vh;border:0;pointer-events:none';
     let cleanupTimer;
     const cleanup = () => {
       clearTimeout(cleanupTimer);
+      document.title = originalTitle;
       window.removeEventListener('afterprint', onAfterPrint);
       frame.remove();
       if (printFrame === frame) printFrame = null;
@@ -361,6 +381,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     };
     const visual = screenPrint(section);
     frame.srcdoc = '<!doctype html><html lang="th"><meta charset="utf-8"><title>สรุปยอดวางบิล</title><style>*{print-color-adjust:exact;-webkit-print-color-adjust:exact}body{font:12px Arial,sans-serif}table{border-collapse:collapse;width:100%}td{border:0;padding:5px}.data-row td{border:1px solid #bbb}.heading-row{font-weight:bold}tr{break-inside:avoid} @page{size:A4 landscape;margin:10mm}</style><body>'+(visual || '<table>'+html+'</table>')+'</body></html>';
+    frame.srcdoc = frame.srcdoc.replace('<title>สรุปยอดวางบิล</title>', '<title>'+escape(name)+'</title>');
     document.body.appendChild(frame);
   }
   function exportCsv(section = '') {
@@ -375,8 +396,16 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
   }
   // Store-only ZIP for a standards-compatible Excel workbook.
   function reportFilename(section, extension) {
-    const suffix = section ? '_' + section.replace(/[^a-zA-Z0-9_-]/g,'_') : '';
-    return 'Continental-billing' + suffix + '.' + extension;
+    return billingReportName(section) + '.' + extension;
+  }
+  function billingReportName(section = '') {
+    const names = {comparison:'สรุปยอดจริงเทียบสัญญา',daily:'ตรวจจุดรายวัน',po:'สรุปยอดวางบิลแยก PO',
+      formula:'วิธีคำนวณลดหนี้',shortages:'รายละเอียดจุดขาดและลดจุด',credit:'ใบลดหนี้ขาดจุด'};
+    let topic = names[section] || 'รวม';
+    if (section.startsWith('po:')) topic = 'สรุปยอดวางบิล PO ' + poNumber(section.slice(3));
+    if (section.startsWith('credit:')) topic = 'ใบลดหนี้ขาดจุด PO ' + poNumber(section.slice(7));
+    const dates = days.value;
+    return reportName('สรุปวางบิล Continental Tyres', topic, dates[0]?.dateString, dates[dates.length-1]?.dateString);
   }
   function exportExcel(section = '') {
     const enc = new TextEncoder();

@@ -3421,7 +3421,8 @@ createApp({
     });
 
     function printBilling() {
-      window.print();
+      const d = currentCycleDays.value;
+      printNamedReport(reportName('สรุปยอดวางบิล','รวม',d[0]?.dateString,d[d.length-1]?.dateString));
     }
 
     // รายงานวางบิลใช้จุดปฏิบัติงานรายกะชุดเดียวกับบอร์ดประจำวัน
@@ -3603,13 +3604,14 @@ createApp({
       document.body.classList.add('print-schedule-mode');
       if (sections.includes(section)) document.body.classList.add('print-schedule-section', `print-schedule-${section}`);
       window.addEventListener('afterprint', cleanup);
-      try { window.focus(); window.print(); } catch (e) { cleanup(); throw e; }
+      const topics = {regular:'ตารางเวรรวม','spare-roster':'ตารางสแปร์',leaves:'คนแจ้งลา','spare-log':'สแปร์มาปฏิบัติงาน',reductions:'สรุปลดจุด',shortages:'สรุปขาดจุด'};
+      try { window.focus(); printNamedReport(reportName('สรุปตารางเวรและสแปร์',topics[section] || 'รวม',schedStartDate.value,schedEndDate.value)); } catch (e) { cleanup(); throw e; }
     }
 
     function printAdminSchedule() {
       if (!isAdmin.value) return;
       document.body.classList.add('print-admin-schedule-mode');
-      window.focus(); window.print();
+      window.focus(); printNamedReport(reportName('แก้ไขตารางเวร','Admin',adminEditStartDate.value,adminEditEndDate.value));
       setTimeout(() => document.body.classList.remove('print-admin-schedule-mode'), 1200);
     }
 
@@ -3622,7 +3624,7 @@ createApp({
       });
       const blob = new Blob(['\ufeff' + lines.map(line => line.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
       const url = URL.createObjectURL(blob), a = document.createElement('a');
-      a.href = url; a.download = `schedule_admin_${adminEditStartDate.value}_${adminEditEndDate.value}.csv`;
+      a.href = url; a.download = reportName('แก้ไขตารางเวร','Admin',adminEditStartDate.value,adminEditEndDate.value)+'.csv';
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
@@ -3679,7 +3681,7 @@ createApp({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `schedule_${schedStartDate.value}_${schedEndDate.value}.csv`;
+      a.download = reportName('สรุปตารางเวรและสแปร์','รวม',schedStartDate.value,schedEndDate.value)+'.csv';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -3727,7 +3729,8 @@ createApp({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `schedule_${section}_${schedStartDate.value}_${schedEndDate.value}.csv`;
+      const topics = {regular:'ตารางเวรรวม','spare-roster':'ตารางสแปร์',leaves:'คนแจ้งลา','spare-log':'สแปร์มาปฏิบัติงาน',reductions:'สรุปลดจุด',shortages:'สรุปขาดจุด'};
+      a.download = reportName('สรุปตารางเวรและสแปร์',topics[section] || section,schedStartDate.value,schedEndDate.value)+'.csv';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -3961,7 +3964,7 @@ createApp({
       document.body.classList.add(cls);
       const cleanup = () => { document.body.classList.remove(cls); window.removeEventListener('afterprint', cleanup); };
       window.addEventListener('afterprint', cleanup);
-      try { window.print(); } finally { setTimeout(cleanup, 1500); }
+      try { printNamedReport(reportName('ใบลงชื่อเข้าปฏิบัติหน้าที่','',signStartDate.value,signEndDate.value)); } finally { setTimeout(cleanup, 1500); }
     }
 
     // =========================================================================
@@ -4613,7 +4616,8 @@ createApp({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `wage_summary_${currentCycle.value.id}.csv`;
+      const d = currentCycleDays.value;
+      a.download = reportName('สรุปชั่วโมงการปฏิบัติงาน','',d[0]?.dateString,d[d.length-1]?.dateString)+'.csv';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -4634,7 +4638,8 @@ createApp({
     function printWageSummary() {
       if (!isAdmin.value) return;
       if (!confirmWageInputsReady()) return;
-      window.print();
+      const d = currentCycleDays.value;
+      printNamedReport(reportName('สรุปชั่วโมงการปฏิบัติงาน','',d[0]?.dateString,d[d.length-1]?.dateString));
     }
 
     // =========================================================================
