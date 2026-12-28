@@ -1737,21 +1737,17 @@
             </label>
           </div>
           <div class="flex flex-wrap gap-2">
-            <label class="text-sm">เลือก PO สำหรับส่งออก / พิมพ์ทุกหัวข้อ
-              <select v-model="invoice.outputPo" class="border rounded p-2">
-                <option value="">ทุก PO</option>
-                <option v-for="p in invoice.poTotals" :key="p.po" :value="p.po">{{ p.number }} · {{ p.name }}</option>
-              </select>
-            </label>
-            <button @click="invoice.exportExcel(invoice.outputSection())" class="bg-emerald-700 text-white rounded-lg px-3 py-2 font-semibold">Export {{ invoice.outputPo ? 'PO ที่เลือก' : 'รวม' }}</button>
-            <button @click="invoice.printReport(invoice.outputSection())" class="bg-amber-500 text-slate-950 rounded-lg px-3 py-2 font-semibold">พิมพ์ {{ invoice.outputPo ? 'PO ที่เลือก' : 'รวม' }} / PDF</button>
+            
+            <button @click="invoice.exportExcel()" class="bg-emerald-700 text-white rounded-lg px-3 py-2 font-semibold">Export รวม</button>
+            <button @click="invoice.printReport()" class="bg-amber-500 text-slate-950 rounded-lg px-3 py-2 font-semibold">พิมพ์รวม / PDF</button>
           </div>
         </div>
         <div class="bg-sky-50 border border-sky-200 rounded-lg p-3 space-y-2">
           <h3 class="font-bold">ช่วงวางบิลแยก PO</h3>
+          <p class="text-xs text-slate-600">แก้ช่วงวันที่ที่นี่จุดเดียว ตารางเปรียบเทียบ ยอดวางบิล และใบลดหนี้ใช้ช่วงเดียวกันทุกหัวข้อ</p>
           <div v-for="p in invoice.purchaseOrders" :key="p.id" class="flex flex-wrap items-center gap-2 text-sm">
             <b>{{ p.number || 'PO ใหม่' }} · {{ p.name }}</b>
-            <span>{{ formatDisplayDate(invoice.poWindow(p).start) }} ถึง {{ formatDisplayDate(invoice.poWindow(p).end) }} ({{ invoice.poWindow(p).count }} วัน)</span>
+            <span>{{ invoice.periodLabel(p) }} ({{ invoice.poWindow(p).count }} วัน)</span>
             <label>เริ่ม <input type="date" :value="invoice.poWindow(p).start" @change="invoice.setPeriod(p.id,'start',$event.target.value)" class="border rounded p-1"></label>
             <label>ถึง <input type="date" :value="invoice.poWindow(p).end" @change="invoice.setPeriod(p.id,'end',$event.target.value)" class="border rounded p-1"></label>
             <button @click="invoice.resetPeriod(p.id)" class="text-blue-700 underline">คืนค่าตามรอบ PO</button>
@@ -1772,9 +1768,9 @@
           <summary class="font-bold cursor-pointer text-sky-900">1. สรุปยอดจริงเทียบสัญญา</summary>
           <div class="flex justify-end gap-2 my-2">
             <button @click="invoice.exportExcel('comparison')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 1</button>
-            <button @click="invoice.printReport('comparison')" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์หัวข้อ 1</button>
           </div>
           <p class="text-xs text-slate-600 my-2">แต่ละตำแหน่งแสดงตามแผนและปฏิบัติจริงแยก D/N รวมการสลับจุดและสแปร์แล้ว จุด R และรอสรุปยอดแสดงแยกจากยอดจริง</p>
+          <p class="text-xs text-sky-800">ช่วงวันที่อ้างอิงจากช่วงวางบิลแยก PO ด้านบน รวมถึง PO ที่ตัดรอบสิ้นเดือน</p>
           <div class="overflow-x-auto">
             <table class="text-xs border-collapse whitespace-nowrap text-center">
               <thead class="bg-sky-100">
@@ -1800,7 +1796,6 @@
           <summary class="font-bold cursor-pointer text-emerald-900">2. ตรวจจุดรายวัน</summary>
           <div class="flex justify-end gap-2 my-2">
             <button @click="invoice.exportExcel('daily')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 2</button>
-            <button @click="invoice.printReport('daily')" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์หัวข้อ 2</button>
           </div>
           <p class="text-xs text-slate-600 my-2">จำนวนจุดอ้างอิงแผนของแต่ละวัน รวมจุดที่ลด R ไว้ในยอดวางบิลเต็ม</p>
           <div v-for="d in invoice.result.daily" :key="d.date" class="text-xs border-b py-1 text-slate-600">
@@ -1811,14 +1806,12 @@
           <h3 class="font-bold text-indigo-900 bg-indigo-100 rounded-lg px-3 py-2">3. สรุปยอดวางบิลแยก PO</h3>
           <div class="flex gap-2">
             <button @click="invoice.exportExcel('po')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 3</button>
-            <button @click="invoice.printReport('po')" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์หัวข้อ 3</button>
           </div>
         </div>
         <div v-for="p in invoice.poTotals" :key="p.po" :data-invoice-po="p.po" class="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
-          <h3 class="font-bold text-slate-800">PO {{ p.number }} · {{ p.name }} · {{ p.totals.qty }} คน</h3>
+          <h3 class="font-bold text-slate-800">PO {{ p.number }} · {{ p.name }} · {{ p.totals.qty }} คน ({{ invoice.periodLabel(p) }})</h3>
           <div class="flex justify-end gap-2">
             <button @click="invoice.exportExcel('po:'+p.po)" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export PO นี้</button>
-            <button @click="invoice.printReport('po:'+p.po)" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์ PO นี้</button>
           </div>
           <div class="overflow-x-auto">
             <table class="w-full text-xs border-collapse whitespace-nowrap">
@@ -1839,7 +1832,6 @@
           <summary class="font-bold cursor-pointer text-violet-900">4. วิธีคำนวณลดหนี้รายตำแหน่ง</summary>
           <div class="flex justify-end gap-2 my-2">
             <button @click="invoice.exportExcel('formula')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 4</button>
-            <button @click="invoice.printReport('formula')" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์หัวข้อ 4</button>
           </div>
           <p class="text-sm text-slate-600">ทุกตำแหน่งใช้จำนวนวันปฏิทินของรอบ 23–22 เป็นตัวหาร รวมวันเสาร์และอาทิตย์</p>
           <div v-for="r in invoice.result.items.filter(x => x.id === 'reception' || x.missing || x.reduced || x.pending)" :key="r.id" class="py-2 border-b text-sm">
@@ -1856,7 +1848,6 @@
           <summary class="font-bold cursor-pointer text-amber-900">5. รายละเอียดจุดขาดและลดจุด</summary>
           <div class="flex justify-end gap-2 my-2">
             <button @click="invoice.exportExcel('shortages')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 5</button>
-            <button @click="invoice.printReport('shortages')" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์หัวข้อ 5</button>
           </div>
           <p class="text-xs text-slate-600 my-2">คิดลดหนี้เฉพาะจุดขาดหลังจบกะ R วางบิลเต็ม ส่วนกะที่ยังไม่จบรอสรุปยอด</p>
           <div v-for="r in invoice.result.items.filter(x => x.details.length)" :key="r.id" class="text-sm py-1 border-b">
@@ -1869,13 +1860,11 @@
           <summary class="font-bold cursor-pointer text-orange-900">6. สรุปรายละเอียดในใบลดหนี้ - ขาดจุด ตาม PO</summary>
           <div class="flex justify-end gap-2 my-2">
             <button @click="invoice.exportExcel('credit')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 6</button>
-            <button @click="invoice.printReport('credit')" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์หัวข้อ 6</button>
           </div>
           <section v-for="(p,i) in invoice.poTotals" :key="p.po" :data-credit-po="p.po" class="bg-white border border-orange-200 rounded-lg p-3 my-3">
-            <h3 class="font-bold bg-amber-200 p-2">PO {{ i+1 }} · {{ p.number }} · {{ p.name }} · {{ p.totals.qty }} คน</h3>
+            <h3 class="font-bold bg-amber-200 p-2">PO {{ i+1 }} · {{ p.number }} · {{ p.name }} · {{ p.totals.qty }} คน ({{ invoice.periodLabel(p) }})</h3>
             <div class="flex justify-end gap-2 my-2">
               <button @click="invoice.exportExcel('credit:'+p.po)" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export PO นี้</button>
-              <button @click="invoice.printReport('credit:'+p.po)" class="bg-amber-500 rounded px-3 py-1 text-xs">พิมพ์ PO นี้</button>
             </div>
             <div class="overflow-x-auto">
               <table class="w-full text-sm border-collapse">
@@ -1935,6 +1924,16 @@
             <button v-for="p in invoice.purchaseOrders" :key="p.id" @click="invoice.addLine(p.id)" class="bg-slate-100 border rounded px-3 py-1">เพิ่มตำแหน่ง PO {{ p.number || 'ใหม่' }}</button>
           </div>
           <h4 class="font-bold mt-4">จับคู่รหัสจุดรายกะ</h4>
+          <p class="text-sm text-slate-600">ตรวจ PO ของแต่ละรหัสจุด แล้วกดยืนยันและบันทึกการตั้งค่า</p>
+          <div class="bg-slate-50 border rounded p-2 text-sm">
+            <b>สรุปการจับคู่รหัสจุด</b>
+            <div v-for="r in invoice.mappingSummary" :key="r.id" :class="r.count ? 'text-emerald-800' : 'text-amber-800'">
+              {{ r.name }} · PO {{ invoice.poNumber(r.po) }} · {{ r.count }} รหัส
+            </div>
+            <p class="text-xs text-slate-600">ตำแหน่งต่ออายุใช้รหัสจาก PO เดิมตามวันที่เริ่มสัญญา กรุณาตรวจรายการที่เป็นศูนย์ก่อนยืนยัน</p>
+          </div>
+          <p v-if="invoice.unmappedSlots.length" class="text-amber-800">รหัสที่ยังไม่จับคู่ {{ invoice.unmappedSlots.length }} จุด</p>
+          <p v-if="invoice.saved && invoice.confirmed" class="text-emerald-700">บันทึกการยืนยันการจับคู่แล้ว</p>
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mt-2">
             <label v-for="s in invoice.slots" :key="s.code" class="text-xs border rounded p-2">
               {{ s.code }} · {{ s.label }}
@@ -1944,7 +1943,7 @@
               </select>
             </label>
           </div>
-          <label class="flex gap-2 items-center mt-4 text-sm"><input type="checkbox" v-model="invoice.confirmed" @change="invoice.markDirty()"> ตรวจสอบการจับคู่และอัตราแล้ว</label>
+          <label class="flex gap-2 items-center mt-4 text-sm"><input type="checkbox" v-model="invoice.confirmed" @change="invoice.confirmMappings()"> ตรวจสอบการจับคู่และอัตราแล้ว</label>
           <button @click="invoice.save()" :disabled="!invoice.loaded || invoice.busy" class="mt-2 bg-blue-700 text-white rounded px-3 py-2 disabled:opacity-50">บันทึกการตั้งค่า</button>
           <p v-if="invoice.message" role="status" class="text-sm mt-2" :class="invoice.saved ? 'text-emerald-700' : 'text-slate-600'">{{ invoice.message }}</p>
         </details>
@@ -3048,7 +3047,7 @@
   <script src="firebase-config.js"></script>
 
   <!-- Application Logic -->
-  <script src="invoice.js?v=17"></script>
+  <script src="invoice.js?v=18"></script>
   <script src="app.js?v=report-names-1"></script>
 </body>
 </html>
