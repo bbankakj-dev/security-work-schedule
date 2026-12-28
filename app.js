@@ -1159,8 +1159,14 @@ createApp({
     }
     // พ.ย. 2026 ถึง ธ.ค. 2027 (14 รอบ)
     const payrollCycles = ref(buildPayrollCycles(2026, 11, 14));
-    // เริ่มต้นที่รอบ ธ.ค. 2026 (23 พ.ย. - 22 ธ.ค.) ซึ่งเป็นรอบของ Draft
-    const selectedCycleIndex = ref(Math.max(0, payrollCycles.value.findIndex(c => c.id === '2026-12')));
+    // จำรอบล่าสุดบนเบราว์เซอร์นี้ โดยใช้รหัสรอบเพื่อให้ตรงแม้ลำดับรายการเปลี่ยน
+    function lastSelectedCycleIndex() {
+      let id = '';
+      try { id = localStorage.getItem('sws_selected_cycle') || ''; } catch (e) {}
+      const found = payrollCycles.value.findIndex(c => c.id === id);
+      return found >= 0 ? found : Math.max(0, payrollCycles.value.findIndex(c => c.id === '2026-12'));
+    }
+    const selectedCycleIndex = ref(lastSelectedCycleIndex());
     const currentCycle = computed(() => payrollCycles.value[selectedCycleIndex.value]);
 
     // วันทั้งหมดของรอบเงินเดือนหนึ่งๆ (23 -> 22)
@@ -5993,6 +5999,7 @@ createApp({
     });
 
     watch(selectedCycleIndex, () => {
+      try { localStorage.setItem('sws_selected_cycle', currentCycle.value.id); } catch (e) {}
       initSchedule();
       loadGddlBoundaryCycles();
       // ตั้งช่วงวางบิลเริ่มต้นให้ตรงกับรอบที่เลือก (ผู้ใช้ยังแก้เองได้)
