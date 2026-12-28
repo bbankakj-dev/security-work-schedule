@@ -86,6 +86,14 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     return lines.value.some(l => l.id === id) ? id : '';
   };
   const unmappedSlots = computed(() => slots.value.filter(s => !slotId(s)));
+  const guardSlots = computed(() => slots.value.filter(s => s.group === 'guard'));
+  const guardLines = computed(() => lines.value.filter(l =>
+    ['guard','mc','receptionGuard','extraGuard'].includes(l.id) ||
+    ['guard','mc','receptionGuard','extraGuard'].includes(l.sourceId)));
+  function setSlot(code, id) {
+    mapping.value = {...mapping.value,[code]:id};
+    invalidate();
+  }
   const mappingSummary = computed(() => lines.value.map(l => ({
     id:l.id,name:l.name,po:l.po,count:slots.value.filter(s => slotId(s) === l.id).length
   })));
@@ -622,6 +630,6 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
   }
   const thaiDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '') ? s.slice(8,10)+'/'+s.slice(5,7)+'/'+(Number(s.slice(0,4))+543) : '-';
   const periodLabel = p => { const w = p.window || poWindow(p); return thaiDate(w.start)+' - '+thaiDate(w.end); };
-  return {dayStatus,thaiDate,periodLabel,unmappedSlots,mappingSummary,confirmMappings,selectedMonth,outputPo,outputSection,billingMonth,setPeriod,resetPeriod,reportDays,lines,purchaseOrders,poNumber,addPo,renewPo,renewalStart,poWindow,expiryLabel,removePo,addLine,removeLine,mapping,confirmed,saved,message,loaded,busy,note,slots,slotId,invalidate,markDirty,isFinal,initialize,save,result,poTotals,comparison,dayLabel,money,
+  return {dayStatus,thaiDate,periodLabel,guardSlots,guardLines,setSlot,unmappedSlots,mappingSummary,confirmMappings,selectedMonth,outputPo,outputSection,billingMonth,setPeriod,resetPeriod,reportDays,lines,purchaseOrders,poNumber,addPo,renewPo,renewalStart,poWindow,expiryLabel,removePo,addLine,removeLine,mapping,confirmed,saved,message,loaded,busy,note,slots,slotId,invalidate,markDirty,isFinal,initialize,save,result,poTotals,comparison,dayLabel,money,
     emailText,printReport,exportCsv,exportExcel,copyEmail,dataReady};
 }

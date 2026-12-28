@@ -1938,8 +1938,21 @@
           </div>
           <p v-if="invoice.unmappedSlots.length" class="text-amber-800">รหัสที่ยังไม่จับคู่ {{ invoice.unmappedSlots.length }} จุด</p>
           <p v-if="invoice.saved && invoice.confirmed" class="text-emerald-700">บันทึกการยืนยันการจับคู่แล้ว</p>
+          <div class="bg-sky-50 border border-sky-200 rounded p-3 my-3">
+            <h5 class="font-bold">Guard ร่วมหลาย PO</h5>
+            <p class="text-xs text-slate-600">จุด Guard ใช้ตารางเวรกลุ่มเดียวกัน เลือก PO/รายการเบิกของแต่ละรหัสเพื่อแบ่งยอด แต่ละรหัสนับได้ครั้งเดียว</p>
+            <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-2 mt-2">
+              <label v-for="s in invoice.guardSlots" :key="s.code" class="text-xs border rounded p-2 bg-white">
+                {{ s.code }} · Guard
+                <select :value="invoice.slotId(s)" @change="invoice.setSlot(s.code,$event.target.value)" class="block w-full border rounded p-1 mt-1">
+                  <option value="" disabled>เลือก PO</option>
+                  <option v-for="r in invoice.guardLines" :key="r.id" :value="r.id">{{ r.name }} · PO {{ invoice.poNumber(r.po) }}</option>
+                </select>
+              </label>
+            </div>
+          </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mt-2">
-            <label v-for="s in invoice.slots" :key="s.code" class="text-xs border rounded p-2">
+            <label v-for="s in invoice.slots.filter(x => x.group !== 'guard')" :key="s.code" class="text-xs border rounded p-2">
               {{ s.code }} · {{ s.label }}
               <select :value="invoice.slotId(s)" @change="invoice.mapping[s.code] = $event.target.value; invoice.invalidate()" class="block w-full border rounded p-1 mt-1">
                 <option value="" disabled>เลือกตำแหน่ง</option>
@@ -3051,7 +3064,7 @@
   <script src="firebase-config.js"></script>
 
   <!-- Application Logic -->
-  <script src="invoice.js?v=19"></script>
+  <script src="invoice.js?v=20"></script>
   <script src="app.js?v=report-names-1"></script>
 </body>
 </html>
