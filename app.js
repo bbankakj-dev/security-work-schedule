@@ -596,8 +596,7 @@ createApp({
     const dailyReductionRowCache = new Map();
     function getReducedPostCodeForStaff(dateString, shiftType, guardNo) {
       const codes = getDailyReductionCodes(dateString, shiftType);
-      const explicitlyMapped = codes.find(code => getDailyReductionStaffNo(dateString, shiftType, code) === Number(guardNo));
-      if (explicitlyMapped) return explicitlyMapped;
+      if (!codes.length || !dateString) return null;
 
       // Backfill older reduction records that stored only the code list (or skipped a vacant slot).
       // Resolve against the un-reduced board so an earlier R cannot hide another reduced position.
@@ -607,20 +606,26 @@ createApp({
       const ctx = getCycleContext(cycleId);
       if (!ctx) return null;
       const dayIdx = utcDayNum(date.getFullYear(), date.getMonth(), date.getDate()) - ctx.startDayNum;
-      const signature = ctx.rows.map(row => `${row.no}:${row.shifts?.[dayIdx] ?? ''}`).join('|');
+      const signature = ctx.rows.map(row => {
+        const person = rowOnDate(row, dateString);
+        return `${row.no}:${row.shifts?.[dayIdx] ?? ''}:${person?.isSpare ? 1 : 0}`;
+      }).join('|');
       const swapSig = positionSwaps.value.filter(s => s.date === dateString && s.shift === shiftType)
-        .map(s => `${s.id}:${s.fromGuardNo}>${s.toPositionNo}`).join(',');
-      const spareSig = (arrivalsIndex.value[`${dateString}|${shiftType}`] || []).map(a => `${a.id}:${a.positionNo}`).join(',');
+        .map(s => `${s.id}:${s.fromGuardNo}>${s.toPositionNo}:${s.dailywork || ''}`).join(',');
+      const spareSig = (arrivalsIndex.value[`${dateString}|${shiftType}`] || []).map(a => `${a.id}:${a.positionNo}:${a.dailywork || ''}`).join(',');
       const leaveSig = ctx.rows.map(row => leaveShiftIndex.value[`${row.no}|${dateString}`] || '').join('');
       const cacheKey = `${dateString}|${shiftType}|${codes.join(',')}|${signature}|${swapSig}|${spareSig}|${leaveSig}`;
       let assignments = dailyReductionRowCache.get(cacheKey);
       if (!assignments) {
         if (dailyReductionRowCache.size > 400) dailyReductionRowCache.clear();
         const board = buildDayShiftBoard(date, dateString, shiftType, ctx.rows, dayIdx, null, [], true);
-        assignments = Object.fromEntries(codes.map(code => [code, board.slots.find(slot => slot.dailywork === code)?.no ?? null]));
+        assignments = Object.fromEntries(codes.map(code => {
+          const slot = board.slots.find(item => item.dailywork === code);
+          return [code, slot?.kind === 'regular' ? slot.no : null];
+        }));
         dailyReductionRowCache.set(cacheKey, assignments);
       }
-      return codes.find(code => Number(assignments[code]) === Number(guardNo)) || null;
+      return codes.find(code => assignments[code] != null && Number(assignments[code]) === Number(guardNo)) || null;
     }
 
     async function saveDailyReductions() {
@@ -3080,6 +3085,18 @@ createApp({
     // สร้างบอร์ดตำแหน่งคงที่ของ 1 วัน/กะ: จับคู่คนประจำ, สลับจุด, และสแปร์ ลงในช่องที่ Fix ไว้
     // คืน: { slots, openSlots, occupiedNos, excessWorkers }
     function buildDayShiftBoard(date, dateString, shiftType, rows, dayIdx, excludeSpareId = null, reductionOverride = null, ignoreDailyReduction = false) {
+      // Assign codes on the full board first. Removing codes before assigning
+      // workers shifts the remaining codes to different people.
+      const selectedReductions = reductionOverride || getDailyReductionCodes(dateString, shiftType);
+      if (!ignoreDailyReduction && selectedReductions.length) {
+        const base = buildDayShiftBoard(date, dateString, shiftType, rows, dayIdx, excludeSpareId, [], true);
+        const removed = new Set(selectedReductions);
+        return {
+          ...base,
+          slots: base.slots.filter(slot => !removed.has(slot.dailywork)),
+          openSlots: base.openSlots.filter(slot => !removed.has(slot.dailywork))
+        };
+      }
       rows = rows.map(r => rowOnDate(r, dateString)); // ผู้ครองตำแหน่งตามวัน (รองรับคนเข้า/ออกกลางรอบ)
       const resolved = resolveDayShiftSwaps(dateString, shiftType);
       const arrs = (arrivalsIndex.value[`${dateString}|${shiftType}`] || []).filter(a => String(a.id) !== String(excludeSpareId));
