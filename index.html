@@ -1730,14 +1730,31 @@
           <div>
             <h2 class="font-bold text-lg text-slate-800">สรุปยอดวางบิล Continental Tyres</h2>
             <label class="text-sm text-slate-600">เดือนวางบิล
-              <input type="month" :value="invoice.billingMonth" @change="invoice.selectedMonth = $event.target.value" class="border rounded p-1">
+              <input type="month" :value="invoice.billingMonth" @change="invoice.selectedMonth = $event.target.value; invoice.resetReportPos()" class="border rounded p-1">
             </label>
           </div>
           <div class="flex flex-wrap gap-2">
             
-            <button @click="invoice.exportExcel()" class="bg-emerald-700 text-white rounded-lg px-3 py-2 font-semibold">Export รวม</button>
-            <button @click="invoice.printReport()" class="bg-amber-500 text-slate-950 rounded-lg px-3 py-2 font-semibold">พิมพ์รวม / PDF</button>
+            <button :disabled="!invoice.selectedPoIds.length" @click="invoice.exportExcel()" class="bg-emerald-700 disabled:opacity-50 text-white rounded-lg px-3 py-2 font-semibold">Export รวม</button>
+            <button :disabled="!invoice.selectedPoIds.length" @click="invoice.printReport()" class="bg-amber-500 disabled:opacity-50 text-slate-950 rounded-lg px-3 py-2 font-semibold">พิมพ์รวม / PDF</button>
           </div>
+        </div>
+        <div class="bg-white border border-emerald-200 rounded-lg p-3 space-y-2">
+          <h3 class="font-bold text-emerald-900">เลือก PO สำหรับรายงาน</h3>
+          <p class="text-sm text-slate-600">แสดง PO ที่สัญญาทับกับรอบวางบิลของเดือนที่เลือก แม้สัญญาจะหมดอายุแล้วก็สามารถเลือกเดือนย้อนหลังได้</p>
+          <button @click="invoice.resetReportPos()" class="border rounded px-3 py-1 text-sm">เลือกอัตโนมัติตามรอบ</button>
+          <label v-for="p in invoice.eligiblePos" :key="'select-po-'+p.id" class="flex items-center gap-2 bg-emerald-50 border rounded p-2 text-sm">
+            <input type="checkbox" :checked="invoice.selectedPoIds.includes(p.id)" @change="invoice.toggleReportPo(p.id,$event.target.checked)">
+            <b>{{ p.number || 'PO ใหม่' }} · {{ p.name }}</b>
+            <span>{{ invoice.periodLabel(p) }}</span>
+          </label>
+          <p v-if="!invoice.eligiblePos.length" class="text-amber-700">ไม่มี PO ที่มีผลในรอบนี้</p>
+          <details class="text-sm text-slate-600">
+            <summary class="cursor-pointer">PO นอกช่วงวางบิล</summary>
+            <div v-for="p in invoice.purchaseOrders.filter(p => !invoice.eligiblePos.some(e => e.id === p.id))" :key="p.id">
+              {{ p.number }} · {{ p.name }} · {{ p.start ? invoice.thaiDate(p.start) : 'ไม่ระบุ' }} – {{ p.end ? invoice.thaiDate(p.end) : 'ไม่ระบุ' }}
+            </div>
+          </details>
         </div>
         <div class="bg-sky-50 border border-sky-200 rounded-lg p-3 space-y-2">
           <h3 class="font-bold">ช่วงวางบิลแยก PO</h3>
@@ -3062,7 +3079,7 @@
   <script src="firebase-config.js"></script>
 
   <!-- Application Logic -->
-  <script src="invoice.js?v=22"></script>
+  <script src="invoice.js?v=po-selection-1"></script>
   <script src="app.js?v=daily-reduction-3"></script>
 </body>
 </html>

@@ -42,6 +42,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
   const selectedMonth = ref('');
   const outputPo = ref('');
   const reportScope = ref('');
+  const manualPoIds = ref(null);
   const customPeriods = ref({});
   const billingMonth = computed(() => selectedMonth.value || days.value.at(-1)?.dateString.slice(0,7) || '');
   function setPeriod(id, field, value) {
@@ -167,14 +168,30 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     const w=poWindow(p);
     return date >= w.start && date <= w.end && (!p.start || date >= p.start) && (!p.end || date <= p.end);
   }
+  const eligiblePos = computed(() => purchaseOrders.value.filter(p => {
+    const w = poWindow(p);
+    return w.count > 0 && w.count <= 62 && (!p.start || p.start <= w.end) && (!p.end || p.end >= w.start);
+  }));
+  const selectedPoIds = computed(() => eligiblePos.value
+    .filter(p => manualPoIds.value === null || manualPoIds.value.includes(p.id)).map(p => p.id));
+  function toggleReportPo(id, checked) {
+    const ids = new Set(selectedPoIds.value);
+    if (checked) ids.add(id); else ids.delete(id);
+    manualPoIds.value = [...ids];
+  }
+  function resetReportPos() { manualPoIds.value = null; outputPo.value = ''; }
+  function includedPo(p) {
+    return !!p && (reportScope.value ? p.id === reportScope.value : selectedPoIds.value.includes(p.id));
+  }
   function reportDays() {
-    const windows = purchaseOrders.value.map(poWindow).filter(w => w.count > 0 && w.count <= 62);
+    const included = purchaseOrders.value.filter(includedPo);
+    const windows = included.map(poWindow).filter(w => w.count > 0 && w.count <= 62);
     if (!windows.length) return [];
     const start = new Date(windows.map(w => w.start).sort()[0]+'T12:00:00');
     const end = new Date(windows.map(w => w.end).sort().at(-1)+'T12:00:00');
     const out=[];
     for (let d=new Date(start); d <= end; d.setDate(d.getDate()+1)) {
-      if (purchaseOrders.value.some(p => activeOn(p,iso(d)))) out.push({date:new Date(d),dateString:iso(d)});
+      if (included.some(p => activeOn(p,iso(d)))) out.push({date:new Date(d),dateString:iso(d)});
     }
     return out;
   }
@@ -271,7 +288,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     return null;
   }
   const result = computed(() => {
-    const rows = new Map(lines.value.filter(l => !reportScope.value || l.po === reportScope.value).map(l => [l.id,{...l,planned:0,actual:0,missing:0,reduced:0,pending:0,
+    const rows = new Map(lines.value.filter(l => includedPo(purchaseOrders.value.find(p => p.id === l.po))).map(l => [l.id,{...l,planned:0,actual:0,missing:0,reduced:0,pending:0,
       denominator:0,dates:new Set(),details:[]}]));
     const issues = [];
     const daily = [];
@@ -289,7 +306,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
         groups(d.date,shift).forEach(g => (codes[shift][g.key] || []).slice(0,g.count).forEach(code => {
           const baseId = slotId({code,defaultId:fallback(g.key,code)});
           const line = lineOnDate(baseId,d.dateString);
-          if (reportScope.value && line?.po !== reportScope.value) return;
+          if (!line || !includedPo(purchaseOrders.value.find(p => p.id === line.po))) return;
           const id = line?.id;
           const row = rows.get(id);
           if (!row) {
@@ -688,6 +705,6 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
   }
   const thaiDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '') ? s.slice(8,10)+'/'+s.slice(5,7)+'/'+(Number(s.slice(0,4))+543) : '-';
   const periodLabel = p => { const w = p.window || poWindow(p); return thaiDate(w.start)+' - '+thaiDate(w.end); };
-  return {dayStatus,thaiDate,periodLabel,guardSlots,guardLines,setSlot,unmappedSlots,mappingSummary,confirmMappings,selectedMonth,outputPo,outputSection,billingMonth,setPeriod,resetPeriod,reportDays,lines,purchaseOrders,poNumber,addPo,renewPo,renewalStart,poWindow,expiryLabel,removePo,addLine,removeLine,mapping,confirmed,saved,message,loaded,busy,note,slots,slotId,invalidate,markDirty,isFinal,initialize,save,result,poTotals,comparison,dayLabel,money,
+  return {eligiblePos,selectedPoIds,manualPoIds,toggleReportPo,resetReportPos,dayStatus,thaiDate,periodLabel,guardSlots,guardLines,setSlot,unmappedSlots,mappingSummary,confirmMappings,selectedMonth,outputPo,outputSection,billingMonth,setPeriod,resetPeriod,reportDays,lines,purchaseOrders,poNumber,addPo,renewPo,renewalStart,poWindow,expiryLabel,removePo,addLine,removeLine,mapping,confirmed,saved,message,loaded,busy,note,slots,slotId,invalidate,markDirty,isFinal,initialize,save,result,poTotals,comparison,dayLabel,money,
     emailText,printReport,exportCsv,exportExcel,copyEmail,dataReady};
 }
