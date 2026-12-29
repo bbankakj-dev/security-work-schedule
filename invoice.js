@@ -43,6 +43,40 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
   const outputPo = ref('');
   const reportScope = ref('');
   const manualPoIds = ref(null);
+  const referenceDefaults = [
+    ['Site Manager','Site Manager',1,41878], ['Fireman','Fireman',3,41878],
+    ['Senior Supervisor','Supervisor',1,31906], ['Supervisor','Supervisor',2,31906],
+    ['CCTV','Supervisor',3,31906], ['Assistant Supervisor','Guard',2,29690],
+    ['Admin','Guard',4,29690], ['Emergency Guard','Guard',4,29690],
+    ['Guard','Guard',16,29690], ['Reception','Reception',2,31078]
+  ].map(([site,group,qty,rate],i) => ({id:'ref-'+i,site,group,qty,rate}));
+  const positionReference = ref(referenceDefaults.map(r => ({...r})));
+  const referenceMessage = ref('');
+  function addReference() { positionReference.value.push({id:newId('ref'),site:'',group:'',qty:0,rate:0}); }
+  function removeReference(id) { positionReference.value = positionReference.value.filter(r => r.id !== id); }
+  async function saveReference() {
+    if (!loaded.value || busy.value) return;
+    if (positionReference.value.some(r => !r.site.trim() || !r.group.trim() || !Number.isInteger(Number(r.qty)) || Number(r.qty)<0 || !Number.isFinite(Number(r.rate)) || Number(r.rate)<0)) {
+      referenceMessage.value = 'กรุณาระบุชื่อ จำนวน และราคาให้ครบ'; return;
+    }
+    busy.value = true;
+    try {
+      const stored = await loadConfig();
+      const base = stored || {lines:lines.value,purchaseOrders:purchaseOrders.value,mapping:mapping.value,confirmed:confirmed.value,note:note.value,customPeriods:customPeriods.value};
+      await saveConfig(JSON.parse(JSON.stringify({...base,positionReference:positionReference.value})));
+      referenceMessage.value = 'บันทึกตารางเทียบแล้ว';
+    } catch(e) { referenceMessage.value = 'บันทึกตารางเทียบไม่สำเร็จ'; }
+    finally { busy.value = false; }
+  }
+  function printReference() {
+    const frame = document.createElement('iframe');
+    frame.style.cssText = 'position:fixed;left:-10000px;width:900px;height:600px';
+    const esc = v => String(v ?? '').replace(/[&<>"']/g,c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const rows = positionReference.value.map(r => '<tr>'+[r.site,r.group,r.qty,money(r.rate),money(Number(r.qty)*Number(r.rate))].map(v => '<td>'+esc(v)+'</td>').join('')+'</tr>').join('');
+    frame.srcdoc = '<!doctype html><meta charset="utf-8"><title>ตารางเทียบตำแหน่งกับ PO</title><style>body{font:14px Arial,sans-serif}table{border-collapse:collapse;width:100%}td,th{border:1px solid #abc;padding:8px}th{background:#dbeafe}*{print-color-adjust:exact}</style><h2>ตารางเทียบตำแหน่งหน้างานกับ PO</h2><table><tr><th>ตำแหน่งหน้างาน</th><th>กลุ่มตาม PO</th><th>คน</th><th>ราคาต่อคน</th><th>รวม</th></tr>'+rows+'</table>';
+    frame.onload = () => { frame.contentWindow.addEventListener('afterprint',()=>setTimeout(()=>frame.remove(),300),{once:true}); frame.contentWindow.print(); };
+    document.body.appendChild(frame);
+  }
   const customPeriods = ref({});
   const billingMonth = computed(() => selectedMonth.value || days.value.at(-1)?.dateString.slice(0,7) || '');
   function setPeriod(id, field, value) {
@@ -219,6 +253,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     result.value.issues.length === 0 && result.value.totals.pending === 0;
   function applyConfig(c) {
     if (!c || !Array.isArray(c.lines)) return;
+    if (Array.isArray(c.positionReference)) positionReference.value = c.positionReference;
     customPeriods.value = c.customPeriods || {};
     purchaseOrders.value = Array.isArray(c.purchaseOrders) && c.purchaseOrders.length
       ? c.purchaseOrders.map(p => ({...p,cycle:p.cycle || '23-22',start:p.start || '',end:p.end || ''})) : defaultPos.map(p => ({...p,cycle:'23-22',start:'',end:''}));
@@ -264,7 +299,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     busy.value = true;
     const versionToSave = editVersion;
     try {
-      await saveConfig(JSON.parse(JSON.stringify({lines:lines.value,purchaseOrders:purchaseOrders.value,mapping:mapping.value,confirmed:confirmed.value,note:note.value,customPeriods:customPeriods.value})));
+      await saveConfig(JSON.parse(JSON.stringify({lines:lines.value,purchaseOrders:purchaseOrders.value,mapping:mapping.value,confirmed:confirmed.value,note:note.value,customPeriods:customPeriods.value,positionReference:positionReference.value})));
       saved.value = editVersion === versionToSave;
       message.value = saved.value ? 'บันทึกการตั้งค่าแล้ว' : 'บันทึกแล้ว แต่มีการเปลี่ยนแปลงเพิ่มเติม กรุณาบันทึกอีกครั้ง';
     } catch (e) { message.value = 'บันทึกไม่สำเร็จ กรุณาลองอีกครั้ง'; }
@@ -705,6 +740,6 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
   }
   const thaiDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '') ? s.slice(8,10)+'/'+s.slice(5,7)+'/'+(Number(s.slice(0,4))+543) : '-';
   const periodLabel = p => { const w = p.window || poWindow(p); return thaiDate(w.start)+' - '+thaiDate(w.end); };
-  return {eligiblePos,selectedPoIds,manualPoIds,toggleReportPo,resetReportPos,dayStatus,thaiDate,periodLabel,guardSlots,guardLines,setSlot,unmappedSlots,mappingSummary,confirmMappings,selectedMonth,outputPo,outputSection,billingMonth,setPeriod,resetPeriod,reportDays,lines,purchaseOrders,poNumber,addPo,renewPo,renewalStart,poWindow,expiryLabel,removePo,addLine,removeLine,mapping,confirmed,saved,message,loaded,busy,note,slots,slotId,invalidate,markDirty,isFinal,initialize,save,result,poTotals,comparison,dayLabel,money,
+  return {positionReference,referenceMessage,addReference,removeReference,saveReference,printReference,eligiblePos,selectedPoIds,manualPoIds,toggleReportPo,resetReportPos,dayStatus,thaiDate,periodLabel,guardSlots,guardLines,setSlot,unmappedSlots,mappingSummary,confirmMappings,selectedMonth,outputPo,outputSection,billingMonth,setPeriod,resetPeriod,reportDays,lines,purchaseOrders,poNumber,addPo,renewPo,renewalStart,poWindow,expiryLabel,removePo,addLine,removeLine,mapping,confirmed,saved,message,loaded,busy,note,slots,slotId,invalidate,markDirty,isFinal,initialize,save,result,poTotals,comparison,dayLabel,money,
     emailText,printReport,exportCsv,exportExcel,copyEmail,dataReady};
 }

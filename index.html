@@ -1979,6 +1979,29 @@
           <button @click="invoice.save()" :disabled="!invoice.loaded || invoice.busy" class="mt-2 bg-blue-700 text-white rounded px-3 py-2 disabled:opacity-50">บันทึกการตั้งค่า</button>
           <p v-if="invoice.message" role="status" class="text-sm mt-2" :class="invoice.saved ? 'text-emerald-700' : 'text-slate-600'">{{ invoice.message }}</p>
         </details>
+        <details class="no-print bg-indigo-50 border border-indigo-200 rounded-xl p-4">
+          <summary class="cursor-pointer font-bold text-indigo-950">ตารางเทียบตำแหน่งหน้างานกับ PO</summary>
+          <p class="text-sm text-slate-600 my-2">ตารางอ้างอิงแยกจากยอดวางบิล ไม่รวมในการพิมพ์รายงานรวม</p>
+          <div class="overflow-x-auto"><table class="w-full bg-white text-sm">
+          <thead><tr class="bg-indigo-100"><th>ตำแหน่งหน้างาน</th><th>กลุ่มตาม PO</th><th>คน</th><th>ราคาต่อคน</th><th>รวม</th><th></th></tr></thead>
+          <tbody><tr v-for="r in invoice.positionReference" :key="r.id" class="border-b">
+          <td><input v-model.trim="r.site" class="border rounded p-1 w-36"></td>
+          <td><input v-model.trim="r.group" class="border rounded p-1 w-36"></td>
+          <td><input type="number" min="0" step="1" v-model.number="r.qty" class="border rounded p-1 w-16"></td>
+          <td><input type="number" min="0" v-model.number="r.rate" class="border rounded p-1 w-24"></td>
+          <td>{{ invoice.money(Number(r.qty)*Number(r.rate)) }}</td>
+          <td><button @click="invoice.removeReference(r.id)" class="text-red-700 underline">ลบ</button></td>
+          </tr></tbody>
+          <tfoot><tr class="bg-indigo-100 font-bold"><td>รวม</td><td></td>
+          <td>{{ invoice.positionReference.reduce((n,r) => n + Number(r.qty || 0),0) }}</td><td></td>
+          <td>{{ invoice.money(invoice.positionReference.reduce((n,r) => n + Number(r.qty || 0)*Number(r.rate || 0),0)) }}</td><td></td></tr></tfoot>
+          </table></div>
+          <div class="flex flex-wrap gap-2 mt-3">
+          <button @click="invoice.addReference()" class="border rounded px-3 py-2">เพิ่มตำแหน่ง</button>
+          <button @click="invoice.saveReference()" :disabled="!invoice.loaded || invoice.busy" class="bg-indigo-700 text-white rounded px-3 py-2">บันทึกตารางเทียบ</button>
+          <button @click="invoice.printReference()" class="bg-amber-500 rounded px-3 py-2">พิมพ์ตารางนี้</button></div>
+          <p role="status">{{ invoice.referenceMessage }}</p>
+        </details>
         <div class="bg-white rounded-xl border border-slate-200 p-4">
           <h3 class="font-bold">ข้อความอีเมลถึงบัญชี</h3>
           <textarea readonly :value="invoice.emailText" rows="12" class="border rounded-lg p-2 w-full mt-2 text-sm"></textarea>
@@ -3079,7 +3102,7 @@
   <script src="firebase-config.js"></script>
 
   <!-- Application Logic -->
-  <script src="invoice.js?v=po-selection-1"></script>
+  <script src="invoice.js?v=position-reference-1"></script>
   <script src="app.js?v=daily-reduction-3"></script>
 </body>
 </html>
