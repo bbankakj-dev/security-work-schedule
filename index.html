@@ -1914,15 +1914,16 @@
             </div>
             <button @click="invoice.addPo()" class="bg-slate-100 border rounded px-3 py-1">เพิ่ม PO</button>
           </div>
-          <div class="overflow-x-auto mt-3"><table class="text-sm w-full"><thead><tr><th class="text-left">ตำแหน่ง</th><th>PO</th><th>จำนวน</th><th>ราคาต่อคน</th><th></th></tr></thead>
-            <tbody><tr v-for="r in invoice.lines" :key="r.id" class="border-b"><td class="py-1"><input v-model.trim="r.name" @input="invoice.invalidate()" class="border rounded p-1 w-36"></td>
+          <div v-for="p in invoice.purchaseOrders" :key="'lines-'+p.id" class="mt-4 rounded-xl border border-sky-200 bg-sky-50 p-3">
+          <h4 class="font-bold text-sky-950 mb-2">PO {{ p.number || 'ใหม่' }} · {{ p.name }} · รวม {{ invoice.lines.filter(r => r.po === p.id).reduce((n,r) => n + Number(r.qty || 0), 0) }} คน</h4>
+          <div class="overflow-x-auto"><table class="text-sm w-full bg-white"><thead><tr class="bg-sky-100"><th class="text-left">ตำแหน่ง</th><th>PO</th><th>จำนวนคน</th><th>ราคาต่อคน</th><th></th></tr></thead>
+            <tbody><tr v-for="r in invoice.lines.filter(r => r.po === p.id)" :key="r.id" class="border-b"><td class="py-1"><input v-model.trim="r.name" @input="invoice.invalidate()" class="border rounded p-1 w-36"></td>
               <td><select v-model="r.po" @change="invoice.invalidate()" class="border rounded p-1"><option v-for="p in invoice.purchaseOrders" :key="p.id" :value="p.id">{{ p.number || 'PO ใหม่' }}</option></select></td>
-              <td><input type="number" min="0" step="1" v-model.number="r.qty" @input="invoice.invalidate()" class="border rounded w-16 p-1"></td>
+              <td><div class="flex items-center justify-center gap-1"><button aria-label="ลดจำนวนคน" @click="r.qty = Math.max(0, Number(r.qty || 0)-1); invoice.invalidate()" class="border rounded px-2">−</button><input type="number" min="0" step="1" v-model.number="r.qty" @input="invoice.invalidate()" class="border rounded w-16 p-1"><button aria-label="เพิ่มจำนวนคน" @click="r.qty = Number(r.qty || 0)+1; invoice.invalidate()" class="border rounded px-2">+</button></div></td>
               <td><input type="number" min="0" step="0.01" v-model.number="r.rate" @input="invoice.invalidate()" class="border rounded w-28 p-1"></td>
               <td><button @click="invoice.removeLine(r.id)" class="text-red-700 underline">ลบ</button></td>
             </tr></tbody></table></div>
-          <div class="flex flex-wrap gap-2 mt-2">
-            <button v-for="p in invoice.purchaseOrders" :key="p.id" @click="invoice.addLine(p.id)" class="bg-slate-100 border rounded px-3 py-1">เพิ่มตำแหน่ง PO {{ p.number || 'ใหม่' }}</button>
+          <button @click="invoice.addLine(p.id)" class="mt-2 bg-sky-700 text-white rounded px-3 py-1">เพิ่มตำแหน่งใน PO นี้</button>
           </div>
           <h4 class="font-bold mt-4">จับคู่รหัสจุดรายกะ</h4>
           <p class="text-sm text-slate-600">ตรวจ PO ของแต่ละรหัสจุด แล้วกดยืนยันและบันทึกการตั้งค่า</p>
