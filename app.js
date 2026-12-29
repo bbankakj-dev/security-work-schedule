@@ -3797,6 +3797,18 @@ createApp({
     // ลำดับชั้นการดันตำแหน่ง (บนลงล่าง): Site M/Fireman > Senior > Sup > Asst > Emergency Driver > Guard > Admin
     // CCTV และ Reception เป็นตำแหน่งเฉพาะ ไม่เสนออัตโนมัติ (ให้ Site เป็นผู้เลือกคนเอง)
     const SIGN_RANK = { siteManager: 0, fireman: 0, seniorSup: 1, supervisor: 2, asstSup: 3, driver: 4, guard: 5, admin1: 6, admin2: 6 };
+    function recentSwapTargetNo(worker, dateString, shiftType, candidates) {
+      if (!worker || !dateString) return null;
+      const cutoff = parseDate(dateString); cutoff.setDate(cutoff.getDate() - 30);
+      const allowed = new Set(candidates.map(item => Number(item.no)));
+      const counts = new Map();
+      positionSwaps.value.forEach(s => {
+        if (Number(s.fromGuardNo) !== Number(worker.no) || s.shift !== shiftType || s.date >= dateString || s.date < fmtDate(cutoff)) return;
+        const target = Number(s.toPositionNo);
+        if (allowed.has(target)) counts.set(target, (counts.get(target) || 0) + 1);
+      });
+      return [...counts].sort((a,b) => b[1]-a[1] || b[0]-a[0])[0]?.[0] || null;
+    }
     function signSuggestSlot(groups, openSlots, usedTargets, worker) {
       const group = groups.find(g => g.match(worker));
       const workerRank = group ? SIGN_RANK[group.key] : undefined;
@@ -3828,7 +3840,8 @@ createApp({
           board.excessWorkers.forEach(w => {
             const key = `${day.dateString}|${t}|${w.no}`;
             const hasManualChoice = Object.prototype.hasOwnProperty.call(signReassignments.value, key);
-            const suggested = signSuggestSlot(getFixedSlotGroups(date, t), board.openSlots, usedTargets, w);
+            const suggested = board.openSlots.find(slot => slot.no === recentSwapTargetNo(w, day.dateString, t, board.openSlots))
+              || signSuggestSlot(getFixedSlotGroups(date, t), board.openSlots, usedTargets, w);
             const selectedNo = hasManualChoice
               ? (signReassignments.value[key] === '' ? '' : Number(signReassignments.value[key]))
               : (suggested ? suggested.no : '');
@@ -4085,8 +4098,10 @@ createApp({
           label: sl.label
         }));
       }
-
-      return { workingGuards, neededTargets, otherTargets: [] };
+      const worker = workingGuards.find(g => Number(g.no) === Number(f.fromGuardNo));
+      const recentNo = worker ? recentSwapTargetNo(worker, f.date, shiftType, neededTargets) : null;
+      const suggestedTargets = neededTargets.map(target => ({...target, recentlyUsed: Number(target.no) === Number(recentNo)}));
+      return { workingGuards, neededTargets: suggestedTargets, otherTargets: [], recentTargetNo: recentNo };
     });
 
     // เปลี่ยนวันที่หรือกะในฟอร์ม -> รีเซ็ตผู้ย้ายเพื่อไม่ให้ค้างค่าของวันเดิม

@@ -2935,7 +2935,7 @@
             <select v-model="swapForm.toPositionNo" class="w-full bg-white border rounded p-1.5 font-semibold">
               <option value="">— เลือกจุดเป้าหมาย —</option>
               <optgroup v-if="swapOptions.neededTargets.length" :label="'จุดที่ต้องการคน / ลา / ว่าง (' + swapOptions.neededTargets.length + ')'">
-                <option v-for="t in swapOptions.neededTargets" :key="'nt-' + t.no" :value="t.no">{{ t.label }}</option>
+                <option v-for="t in swapOptions.neededTargets" :key="'nt-' + t.no" :value="t.no">{{ t.recentlyUsed ? 'แนะนำจากประวัติ · ' : '' }}{{ t.label }}</option>
               </optgroup>
               <optgroup v-if="swapOptions.otherTargets.length" label="ตำแหน่งอื่นในกะนี้">
                 <option v-for="t in swapOptions.otherTargets" :key="'ot-' + t.no" :value="t.no">{{ t.label }}</option>
