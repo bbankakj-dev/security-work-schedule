@@ -1493,7 +1493,7 @@
               <tbody class="divide-y divide-slate-100">
                 <tr v-if="formerStaff.length === 0"><td colspan="7" class="p-3 text-center text-slate-400">ยังไม่มีประวัติพนักงานพ้นสภาพ</td></tr>
                 <tr v-for="person in formerStaff" :key="person.archiveId" class="hover:bg-slate-50">
-                  <td class="p-2 text-center">{{ person.no }}</td><td class="p-2">{{ person.position }}</td><td class="p-2 font-mono">{{ person.code }}</td><td class="p-2 font-semibold">{{ person.name }}</td><td class="p-2 font-mono">{{ person.startDate ? formatDisplayDate(person.startDate) : '-' }}</td><td class="p-2 font-mono">{{ formatDisplayDate(person.endDate) }}</td><td class="p-2"><span class="px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-bold">พ้นสภาพ</span></td>
+                  <td class="p-2 text-center">{{ person.no }}</td><td class="p-2">{{ person.position }}</td><td class="p-2 font-mono">{{ person.code }}</td><td class="p-2 font-semibold">{{ person.name }}</td><td class="p-2 font-mono">{{ person.startDate ? formatDisplayDate(person.startDate) : '-' }}</td><td class="p-2 font-mono">{{ formatDisplayDate(person.endDate) }}</td><td class="p-2"><span class="px-2 py-0.5 rounded font-bold" :class="person.status === 'TRANSFERRED' ? 'bg-sky-100 text-sky-800' : 'bg-slate-200 text-slate-700'">{{ person.status === 'TRANSFERRED' ? 'ย้ายตำแหน่ง' : 'พ้นสภาพ' }}</span></td>
                 </tr>
               </tbody>
             </table>

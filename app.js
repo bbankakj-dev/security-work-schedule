@@ -1362,8 +1362,8 @@ createApp({
     const scheduleEditMode = ref(false);
     const scheduleEditOriginal = ref(null);
     const scheduleEditDirty = ref(false);
-    const adminEditStartDate = ref('2026-11-23');
-    const adminEditEndDate = ref('2026-12-22');
+    const adminEditStartDate = ref(fmtDate(new Date(currentCycle.value.startYear, currentCycle.value.startMonthNum - 1, 23)));
+    const adminEditEndDate = ref(fmtDate(new Date(currentCycle.value.endYear, currentCycle.value.endMonthNum - 1, 22)));
     const adminEditDraftRows = ref({});
     const adminEditOriginalRows = ref({});
     const adminEditLastChange = ref(null);
@@ -3339,8 +3339,8 @@ createApp({
     // =========================================================================
     // 8 & 9. BILLING SUMMARY & EXPORT (Admin Only & 4 Signature Blocks)
     // =========================================================================
-    const billingStartDate = ref('2026-11-23');
-    const billingEndDate = ref('2026-12-22');
+    const billingStartDate = ref(fmtDate(new Date(currentCycle.value.startYear, currentCycle.value.startMonthNum - 1, 23)));
+    const billingEndDate = ref(fmtDate(new Date(currentCycle.value.endYear, currentCycle.value.endMonthNum - 1, 22)));
 
     const billingDays = computed(() => {
       const days = [];
@@ -3475,8 +3475,8 @@ createApp({
     // =========================================================================
     // หน้า "ตารางเวรรวม (พิมพ์/Export)": เลือกช่วงวันที่ได้ พิมพ์/ส่งออกได้ มีช่องลายเซ็น (ข้ามรอบเงินเดือนได้)
     // =========================================================================
-    const schedStartDate = ref('2026-11-23');
-    const schedEndDate = ref('2026-12-22');
+    const schedStartDate = ref(fmtDate(new Date(currentCycle.value.startYear, currentCycle.value.startMonthNum - 1, 23)));
+    const schedEndDate = ref(fmtDate(new Date(currentCycle.value.endYear, currentCycle.value.endMonthNum - 1, 22)));
     const SCHED_MAX_DAYS = 62;
 
     const schedRange = computed(() => {
@@ -3769,8 +3769,8 @@ createApp({
     // หน้า "ใบลงชื่อเข้าปฏิบัติหน้าที่": 1 วัน = 1 หน้า A4 แนวตั้ง มีทั้งกะเช้า (D) และกะดึก (N)
     //   ดึงรายชื่อจากตารางเวรของวันนั้น / จุดที่ไม่มี รปภ.ประจำ (ตำแหน่งว่าง, โควตาสแปร์, คนลา) เว้นชื่อไว้
     // =========================================================================
-    const signStartDate = ref(fmtDate(new Date()));
-    const signEndDate = ref(fmtDate(new Date()));
+    const signStartDate = ref(fmtDate(new Date(currentCycle.value.startYear, currentCycle.value.startMonthNum - 1, 23)));
+    const signEndDate = ref(fmtDate(new Date(currentCycle.value.endYear, currentCycle.value.endMonthNum - 1, 22)));
     const signMaxDays = 31;
     const signReassignments = ref({});
     const signReviewConfirmed = ref('');
@@ -3864,6 +3864,29 @@ createApp({
               ? `⚠️ ตรวจยืนยัน: ${w.name} (${w.position}) → ${target.position} ${target.dailywork ? '(' + target.dailywork + ')' : ''}`
               : `⚠️ ยังไม่มีจุดที่ระบบเสนอให้ ${w.name} (${w.position}) — ให้ Site เลือกจุดเอง หรือทำรายการสลับจุดก่อนพิมพ์`);
           });
+          const reducedCodes = getDailyReductionCodes(day.dateString, t);
+          if (reducedCodes.length) {
+            const baseBoard = buildDayShiftBoard(date, day.dateString, t, ctx.rows, idx, null, [], true);
+            reducedCodes.forEach(code => {
+              const slot = baseBoard.slots.find(item => item.dailywork === code);
+              out.notes[t].push(`ลดจุด R · ${slot?.position || 'จุด'} (${code})${slot?.name ? ' · ' + slot.name : ''}`);
+            });
+          }
+          const weekdayCounts = new Map();
+          for (let offset = 0; offset < 7; offset++) {
+            const weekdayDate = new Date(date); weekdayDate.setDate(date.getDate() - ((date.getDay() + 6) % 7) + offset);
+            if (weekdayDate.getDay() < 1 || weekdayDate.getDay() > 5) continue;
+            getFixedSlotGroups(weekdayDate, t).forEach(group => {
+              weekdayCounts.set(group.key, Math.max(weekdayCounts.get(group.key) || 0, group.count));
+            });
+          }
+          if (date.getDay() === 0 || date.getDay() === 6) {
+            getFixedSlotGroups(date, t).forEach(group => {
+              const normalCount = weekdayCounts.get(group.key) || 0;
+              const removed = (DAILYWORK_CODES[t][group.key] || []).slice(group.count, normalCount);
+              if (removed.length) out.notes[t].push(`ลดจุดประจำสัปดาห์ · ${group.label} (${removed.join(', ')})`);
+            });
+          }
           out[t].forEach((r, i) => {
             const n = i + 1;
             if (r.kind === 'leave') out.notes[t].push(`รปภ.ประจำ ${r.leaveName} ตำแหน่ง ${r.position} ลำดับ ${n} (ลา)`);
@@ -6045,6 +6068,8 @@ createApp({
       billingEndDate.value = fmtDate(new Date(c.endYear, c.endMonthNum - 1, 22));
       schedStartDate.value = fmtDate(new Date(c.startYear, c.startMonthNum - 1, 23));
       schedEndDate.value = fmtDate(new Date(c.endYear, c.endMonthNum - 1, 22));
+      signStartDate.value = fmtDate(new Date(c.startYear, c.startMonthNum - 1, 23));
+      signEndDate.value = fmtDate(new Date(c.endYear, c.endMonthNum - 1, 22));
       if (!scheduleEditMode.value) {
         adminEditStartDate.value = fmtDate(new Date(c.startYear, c.startMonthNum - 1, 23));
         adminEditEndDate.value = fmtDate(new Date(c.endYear, c.endMonthNum - 1, 22));
