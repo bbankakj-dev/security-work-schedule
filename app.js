@@ -3716,6 +3716,10 @@ createApp({
 
     function parseScheduleCsv(text) {
       const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter(line => line.trim());
+      const sourceText = lines.slice(0, 4).join(' ');
+      const rangeStartMatch = sourceText.match(/(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+      const rangeYear = rangeStartMatch ? Number(rangeStartMatch[3]) : null;
+      const rangeMonth = rangeStartMatch ? Number(rangeStartMatch[2]) : null;
       const parseLine = line => {
         const cells = []; let value = '', quoted = false;
         for (let i = 0; i < line.length; i++) {
@@ -3731,27 +3735,39 @@ createApp({
       const headerIndex = parsed.findIndex(row => row[0]?.trim().toLowerCase() === 'no.' && /ตำแหน่ง/.test(row[1] || ''));
       if (headerIndex < 0) throw new Error('ไม่พบหัวตาราง No.,ตำแหน่ง,รหัส,ชื่อ-สกุล');
       const headers = parsed[headerIndex];
+      const thaiMonths = { 'มค':1, 'มกราคม':1, 'กพ':2, 'กุมภาพันธ์':2, 'มีค':3, 'มีนาคม':3, 'เมย':4, 'เมษายน':4, 'พค':5, 'พฤษภาคม':5, 'มิย':6, 'มิถุนายน':6, 'กค':7, 'กรกฎาคม':7, 'สค':8, 'สิงหาคม':8, 'กย':9, 'กันยายน':9, 'ตค':10, 'ตุลาคม':10, 'พย':11, 'พฤศจิกายน':11, 'ธค':12, 'ธันวาคม':12 };
       const dateHeaders = headers.slice(4).map(value => {
         const m = String(value || '').trim().match(/^(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?$/);
-        if (!m) return null;
-        return { day: Number(m[1]), month: Number(m[2]), year: m[3] ? Number(m[3].length === 2 ? `20${m[3]}` : m[3]) : null };
+        if (m) return { day: Number(m[1]), month: Number(m[2]), year: m[3] ? Number(m[3].length === 2 ? `20${m[3]}` : m[3]) : null };
+        const thai = String(value || '').trim().match(/^(\d{1,2})[-/]([^\s]+)$/);
+        if (!thai) return null;
+        const month = thaiMonths[thai[2].replace(/\./g, '').toLowerCase()];
+        return month ? { day: Number(thai[1]), month, year: null } : null;
       });
+      const validDateHeaders = dateHeaders.filter(Boolean);
+      if (!validDateHeaders.length) throw new Error('อ่านวันที่จากหัวคอลัมน์ไม่ได้ ต้องมีวันที่แบบ 23/1 หรือ 23-ม.ค.');
       const rows = parsed.slice(headerIndex + 1).filter(row => /^\d+$/.test(String(row[0] || '').trim()) && row.length >= 5).map(row => ({
         no: Number(row[0]), position: String(row[1] || '').trim(), code: String(row[2] || '').trim(),
         name: String(row[3] || '').trim(), rawShifts: row.slice(4, 4 + dateHeaders.length).map(value => String(value || '').trim().toUpperCase())
       }));
       if (!rows.length || !dateHeaders.length) throw new Error('ไม่พบแถวพนักงานหรือคอลัมน์วันที่');
-      const first = parseDate(adminEditStartDate.value);
+      let rollingYear = rangeYear || parseDate(adminEditStartDate.value).getFullYear();
+      let previousMonth = rangeMonth || validDateHeaders[0].month;
       const datedHeaders = dateHeaders.map((item, index) => {
         if (!item) return null;
-        let year = item.year || first.getFullYear();
-        if (!item.year && index > 0 && item.month < dateHeaders[index - 1]?.month) year++;
+        if (item.year) rollingYear = item.year;
+        else if (index > 0 && item.month < previousMonth) rollingYear++;
+        else if (index === 0 && rangeMonth && item.month < rangeMonth) rollingYear++;
+        previousMonth = item.month;
+        const year = item.year || rollingYear;
         return `${year}-${String(item.month).padStart(2,'0')}-${String(item.day).padStart(2,'0')}`;
       });
-      return rows.map(row => ({
+      const result = rows.map(row => ({
         no: row.no, position: row.position, code: row.code, name: row.name,
         shifts: row.rawShifts.map((shift, index) => ({ date: datedHeaders[index], shift: shift || '-' })).filter(item => item.date)
       }));
+      if (result.some(row => row.shifts.length !== validDateHeaders.length)) throw new Error('จำนวนวันที่ในแถวไม่ตรงกับหัวตาราง');
+      return result;
     }
 
     async function importScheduleDraftCsv(event) {
