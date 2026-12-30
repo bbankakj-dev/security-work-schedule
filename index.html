@@ -606,7 +606,7 @@
             <div class="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h3 class="font-bold text-violet-950">คลัง Draft ตารางเวร</h3>
-                <p class="text-xs text-violet-900">เก็บสำเนาเพื่อดูและเทียบตารางเท่านั้น ยังไม่แก้ตารางใช้งานจริง · นำเข้า CSV ได้โดยจับข้อมูลตามรหัสพนักงานภายหลัง</p>
+                <p class="text-xs text-violet-900">บันทึก Draft ไว้เลือกใช้ซ้ำได้ · Draft CSV ที่มีข้อมูลครบ 28 วันจะวนแพตเทิร์น 4 สัปดาห์ต่อไปตามวันเริ่มใช้ ไม่ต้องนำเข้าไฟล์ใหม่ทุกเดือน · ระบบจับคู่ตามรหัสพนักงาน</p>
               </div>
               <button @click="loadScheduleDrafts" :disabled="scheduleDraftBusy" class="rounded border border-violet-300 bg-white px-3 py-1.5 text-xs font-semibold disabled:opacity-50">{{ scheduleDraftBusy ? 'กำลังโหลด…' : 'โหลด Draft' }}</button>
             </div>
@@ -627,13 +627,13 @@
                     <input type="file" accept=".csv,text/csv" class="hidden" @change="importScheduleDraftCsv">
                   </label>
                 </div>
-                <p class="text-[11px] text-slate-500">เก็บลำดับที่อยู่ในไฟล์ไว้สำหรับดู Draft; ตอนเทียบหรือเตรียมนำไปใช้ จะจับคู่ด้วยรหัสพนักงาน ไม่ย้ายตัวตนตามเลขแถว</p>
+                <p class="text-[11px] text-slate-500">ถ้าไฟล์มีข้อมูลครบ 28 วัน ระบบจะเก็บเป็นแพตเทิร์นวนซ้ำ 4 สัปดาห์; เลือก Draft เดิมไปเตรียมรอบถัดไปได้ โดยจับคู่ด้วยรหัสพนักงาน</p>
               </div>
             </div>
             <label class="inline-flex flex-wrap items-center gap-2 rounded-lg border border-violet-200 bg-white px-3 py-2 text-sm font-semibold text-violet-950">
               วันที่เริ่มนำ Draft เข้าโหมดแก้ไข
               <input type="date" v-model="scheduleDraftEffectiveDate" class="rounded border border-violet-300 px-2 py-1 text-sm">
-              <span class="text-xs font-normal text-slate-600">ระบบจะเตรียมเฉพาะวันที่นี้เป็นต้นไป และยังไม่บันทึกตารางจริง</span>
+              <span class="text-xs font-normal text-slate-600">เลือกวันเริ่มใช้ในรอบที่ต้องการ · Draft 4 สัปดาห์จะวนต่อถึงวันสิ้นรอบ · ยังไม่บันทึกตารางจริง</span>
             </label>
             <div v-if="scheduleDraftMessage" class="rounded border border-violet-200 bg-white px-3 py-2 text-sm text-violet-950">{{ scheduleDraftMessage }}</div>
             <div v-if="!scheduleDraftsReady" class="text-sm text-slate-600">{{ scheduleDraftBusy ? 'กำลังโหลดคลัง Draft…' : 'กด “โหลด Draft” เพื่อดูรายการที่บันทึกไว้' }}</div>
@@ -642,11 +642,11 @@
               <div class="flex flex-wrap items-center justify-between gap-2 p-3">
                 <button @click="toggleScheduleDraft(draft)" class="min-w-0 flex-1 text-left">
                   <b>{{ draft.name }}</b>
-                  <span class="block text-xs text-slate-600">{{ formatDisplayDate(draft.startDate) }} – {{ formatDisplayDate(draft.endDate) }} · {{ (draft.rows || []).length }} แถว · {{ draft.source === 'active-schedule-snapshot' ? 'สำเนาตารางระบบ' : draft.source }}</span>
+                  <span class="block text-xs text-slate-600">{{ formatDisplayDate(draft.startDate) }} – {{ formatDisplayDate(draft.endDate) }} · {{ (draft.rows || []).length }} แถว · {{ scheduleDraftRepeatDays(draft) ? 'แพตเทิร์นวนซ้ำ ' + scheduleDraftRepeatDays(draft) + ' วัน' : 'ใช้ตามวันที่ในไฟล์' }} · {{ draft.source === 'active-schedule-snapshot' ? 'สำเนาตารางระบบ' : draft.source }}</span>
                 </button>
                 <div class="flex gap-2">
                   <button @click="toggleScheduleDraft(draft)" class="rounded border border-violet-300 px-2 py-1 text-xs font-semibold">{{ expandedScheduleDraftId === draft.id ? 'ซ่อนตัวอย่าง' : 'ดูตัวอย่าง' }}</button>
-                  <button @click="prepareScheduleFromDraft(draft)" :disabled="scheduleEditMode || scheduleDraftEffectiveDate < draft.startDate || scheduleDraftEffectiveDate > draft.endDate" class="rounded border border-emerald-300 bg-emerald-50 px-2 py-1 text-xs font-bold text-emerald-800 disabled:cursor-not-allowed disabled:opacity-40">เตรียมเข้าโหมดแก้ไข</button>
+                  <button @click="prepareScheduleFromDraft(draft)" :disabled="scheduleEditMode || !scheduleDraftCanPrepare(draft)" class="rounded border border-emerald-300 bg-emerald-50 px-2 py-1 text-xs font-bold text-emerald-800 disabled:cursor-not-allowed disabled:opacity-40">เลือก Draft แล้วเตรียมรอบนี้</button>
                   <button @click="removeScheduleDraft(draft)" class="rounded border border-rose-300 px-2 py-1 text-xs font-semibold text-rose-700">ลบ Draft</button>
                 </div>
               </div>

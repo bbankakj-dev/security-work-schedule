@@ -3778,10 +3778,16 @@ createApp({
       if (!scheduleDraftImportName.value.trim()) { alert('กรุณาระบุชื่อ Draft'); event.target.value = ''; return; }
       try {
         const rows = parseScheduleCsv(await file.text());
-        const dates = rows.flatMap(row => row.shifts.map(item => item.date)).sort();
+        const dates = [...new Set(rows.flatMap(row => row.shifts.map(item => item.date)))].sort();
+        const dateSerial = value => { const [y, m, d] = value.split('-').map(Number); return Math.floor(Date.UTC(y, m - 1, d) / 86400000); };
+        const hasFourWeekPattern = dates.length >= 28 && dateSerial(dates[27]) - dateSerial(dates[0]) === 27;
         const draft = {
           id: `draft-${Date.now()}`, name: scheduleDraftImportName.value.trim(),
           startDate: dates[0], endDate: dates.at(-1), source: file.name,
+          // Imported roster files are reusable 4-week patterns when they contain
+          // at least 28 calendar days. A later payroll cycle can then reuse this
+          // saved draft without uploading a new CSV each month.
+          repeatDays: hasFourWeekPattern ? 28 : null,
           savedAt: new Date().toISOString(), rows
         };
         await persistScheduleDrafts([draft, ...scheduleDrafts.value.filter(item => item.name !== draft.name)]);
@@ -3807,18 +3813,48 @@ createApp({
       return (draft?.rows || []).reduce((total, row) => total + (row.shifts || []).filter(item => item.date === date && item.shift === shift).length, 0);
     }
 
+    function scheduleDraftRepeatDays(draft) {
+      const saved = Number(draft?.repeatDays);
+      if (Number.isInteger(saved) && saved >= 7) return saved;
+      // Backward compatibility for the already-imported 2027 CSV Draft.
+      // Snapshot drafts are archival copies and must stay date-bound.
+      if (draft?.source === 'active-schedule-snapshot') return 0;
+      const dates = [...new Set((draft?.rows || []).flatMap(row => (row.shifts || []).map(item => item.date).filter(Boolean)))].sort();
+      if (dates.length < 28 || !draft?.startDate) return 0;
+      const serial = value => { const [y, m, d] = value.split('-').map(Number); return Math.floor(Date.UTC(y, m - 1, d) / 86400000); };
+      return serial(dates[27]) - serial(dates[0]) === 27 ? 28 : 0;
+    }
+
+    function scheduleDraftCanPrepare(draft) {
+      const date = scheduleDraftEffectiveDate.value;
+      if (!date || !draft) return false;
+      return scheduleDraftRepeatDays(draft) > 0 || (date >= draft.startDate && date <= draft.endDate);
+    }
+
+    function scheduleDraftShiftForDate(row, date, draft, repeatDays) {
+      if (!repeatDays) return (row.shifts || []).find(item => item.date === date)?.shift || '';
+      const [sy, sm, sd] = String(draft.startDate).split('-').map(Number);
+      const [ty, tm, td] = String(date).split('-').map(Number);
+      const offset = Math.floor((Date.UTC(ty, tm - 1, td) - Date.UTC(sy, sm - 1, sd)) / 86400000);
+      const sourceDate = fmtDate(new Date(sy, sm - 1, sd + ((offset % repeatDays + repeatDays) % repeatDays)));
+      return (row.shifts || []).find(item => item.date === sourceDate)?.shift || '';
+    }
+
     async function prepareScheduleFromDraft(draft) {
       if (!isAdmin.value || !draft?.rows?.length) return;
       if (scheduleEditMode.value) { alert('กรุณาบันทึกหรือยกเลิกโหมดแก้ไขปัจจุบันก่อน'); return; }
       const effectiveDate = scheduleDraftEffectiveDate.value;
-      if (!effectiveDate || effectiveDate < draft.startDate || effectiveDate > draft.endDate) {
-        alert('วันที่เริ่มใช้ต้องอยู่ภายในช่วงวันที่ของ Draft'); return;
+      const repeatDays = scheduleDraftRepeatDays(draft);
+      if (!effectiveDate || (!repeatDays && (effectiveDate < draft.startDate || effectiveDate > draft.endDate))) {
+        alert('Draft นี้ใช้ได้เฉพาะวันที่ที่อยู่ในช่วงของไฟล์'); return;
       }
       const draftCodes = [...new Set(draft.rows.map(row => String(row.code || '').trim()).filter(code => code && code !== '-'))];
       if (!draftCodes.length) { alert('Draft นี้ไม่มีรหัสพนักงานสำหรับจับคู่'); return; }
       const targetCycleId = cycleIdForDate(parseDate(effectiveDate));
       const targetCycleIndex = payrollCycles.value.findIndex(cycle => cycle.id === targetCycleId);
       if (targetCycleIndex < 0) { alert('ไม่พบรอบตารางที่ครอบคลุมวันที่เริ่มใช้ Draft'); return; }
+      const targetCycle = payrollCycles.value[targetCycleIndex];
+      const targetEndDate = fmtDate(new Date(targetCycle.endYear, targetCycle.endMonthNum - 1, 22));
       scheduleDraftStageSummary.value = '';
       scheduleDraftMessage.value = '';
       // เลือกรอบที่จะมีผลก่อน เพื่อให้ตัวแก้ไขใช้ชุดตำแหน่งของรอบนั้น
@@ -3826,8 +3862,8 @@ createApp({
         selectedCycleIndex.value = targetCycleIndex;
         await initSchedule();
       }
-      adminEditStartDate.value = draft.startDate;
-      adminEditEndDate.value = draft.endDate;
+      adminEditStartDate.value = effectiveDate;
+      adminEditEndDate.value = repeatDays ? targetEndDate : draft.endDate;
       const allDays = adminEditDays.value.map(day => ({ date: day.date }));
       if (!await loadCyclesForDays(allDays)) { alert('โหลดตารางช่วง Draft ไม่ครบ กรุณาลองใหม่'); return; }
       if (!gddlBoundaryLoaded.value) await loadGddlBoundaryCycles();
@@ -3835,12 +3871,13 @@ createApp({
       if (!scheduleEditMode.value) return;
 
       const conflicts = [], unmatched = [], planned = [];
+      const datesToApply = adminEditDays.value.map(day => day.dateString).filter(date => date >= effectiveDate && date <= adminEditEndDate.value);
       for (const draftRow of draft.rows) {
         const code = String(draftRow.code || '').trim();
         if (!code || code === '-') continue;
-        for (const entry of (draftRow.shifts || [])) {
-          const date = entry.date, shift = String(entry.shift || '').trim().toUpperCase();
-          if (!date || date < effectiveDate || date < adminEditStartDate.value || date > adminEditEndDate.value || !['D','N','H','PH','L'].includes(shift)) continue;
+        for (const date of datesToApply) {
+          const shift = String(scheduleDraftShiftForDate(draftRow, date, draft, repeatDays) || '').trim().toUpperCase();
+          if (!['D','N','H','PH','L'].includes(shift)) { unmatched.push(`${code} · ${formatDisplayDate(date)} (ไม่มีวันต้นแบบ)`); continue; }
           const cycleId = cycleIdForDate(parseDate(date));
           const rows = adminEditDraftRows.value[cycleId] || [];
           const matches = rows.filter(row => {
@@ -3867,7 +3904,7 @@ createApp({
       });
       adminEditDraftRows.value = { ...adminEditDraftRows.value };
       scheduleEditDirty.value = scheduleEditHasChanges();
-      scheduleDraftStageSummary.value = `เตรียม “${draft.name}” ตั้งแต่ ${formatDisplayDate(effectiveDate)} แล้ว · จับคู่ ${draftCodes.length} รหัส · เปลี่ยนกะ ${changed} ช่อง · ยังไม่บันทึกลงตารางจริง`;
+      scheduleDraftStageSummary.value = `เตรียม “${draft.name}” ตั้งแต่ ${formatDisplayDate(effectiveDate)} ถึง ${formatDisplayDate(adminEditEndDate.value)} แล้ว · ${repeatDays ? `วนแพตเทิร์น ${repeatDays} วัน` : 'ใช้ตามวันที่ในไฟล์'} · จับคู่ ${draftCodes.length} รหัส · เปลี่ยนกะ ${changed} ช่อง · ยังไม่บันทึกลงตารางจริง`;
       if (!changed) scheduleDraftMessage.value = 'ค่ากะในตารางจริงตรงกับ Draft อยู่แล้ว ไม่มีช่องเปลี่ยน';
     }
 
@@ -6358,6 +6395,8 @@ createApp({
       removeScheduleDraft,
       toggleScheduleDraft,
       scheduleDraftShiftTotal,
+      scheduleDraftRepeatDays,
+      scheduleDraftCanPrepare,
       prepareScheduleFromDraft,
       scheduleEditRollbackTarget,
       loadScheduleEditHistory,
