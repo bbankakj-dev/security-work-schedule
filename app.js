@@ -3769,8 +3769,8 @@ createApp({
     // หน้า "ใบลงชื่อเข้าปฏิบัติหน้าที่": 1 วัน = 1 หน้า A4 แนวตั้ง มีทั้งกะเช้า (D) และกะดึก (N)
     //   ดึงรายชื่อจากตารางเวรของวันนั้น / จุดที่ไม่มี รปภ.ประจำ (ตำแหน่งว่าง, โควตาสแปร์, คนลา) เว้นชื่อไว้
     // =========================================================================
-    const signStartDate = ref(fmtDate(new Date(currentCycle.value.startYear, currentCycle.value.startMonthNum - 1, 23)));
-    const signEndDate = ref(fmtDate(new Date(currentCycle.value.endYear, currentCycle.value.endMonthNum - 1, 22)));
+    const signStartDate = ref(fmtDate(new Date()));
+    const signEndDate = ref(fmtDate(new Date()));
     const signMaxDays = 31;
     const signReassignments = ref({});
     const signReviewConfirmed = ref('');
@@ -5598,6 +5598,9 @@ createApp({
         loadCyclesForDays(schedRangeDays.value);
       }
       if (tab === 'sign_sheet') {
+        const today = fmtDate(new Date());
+        signStartDate.value = today;
+        signEndDate.value = today;
         cloudCycleCache.value = {};
         loadCyclesForDays(signRangeDays.value);
       }
@@ -6068,8 +6071,6 @@ createApp({
       billingEndDate.value = fmtDate(new Date(c.endYear, c.endMonthNum - 1, 22));
       schedStartDate.value = fmtDate(new Date(c.startYear, c.startMonthNum - 1, 23));
       schedEndDate.value = fmtDate(new Date(c.endYear, c.endMonthNum - 1, 22));
-      signStartDate.value = fmtDate(new Date(c.startYear, c.startMonthNum - 1, 23));
-      signEndDate.value = fmtDate(new Date(c.endYear, c.endMonthNum - 1, 22));
       if (!scheduleEditMode.value) {
         adminEditStartDate.value = fmtDate(new Date(c.startYear, c.startMonthNum - 1, 23));
         adminEditEndDate.value = fmtDate(new Date(c.endYear, c.endMonthNum - 1, 22));
