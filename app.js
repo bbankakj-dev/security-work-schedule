@@ -1353,8 +1353,10 @@ createApp({
     const scheduleDraftBusy = ref(false);
     const scheduleDraftName = ref('Draft 2026_29 Person/Day');
     const scheduleDraftImportName = ref('Draft 2027_28 Person/Day');
+    const scheduleDraftEffectiveDate = ref('2027-02-01');
     const scheduleDraftFile = ref(null);
     const scheduleDraftMessage = ref('');
+    const scheduleDraftStageSummary = ref('');
     const expandedScheduleDraftId = ref('');
     const positionTransfers = ref([]);
     const transferDrafts = ref([]);
@@ -3805,6 +3807,70 @@ createApp({
       return (draft?.rows || []).reduce((total, row) => total + (row.shifts || []).filter(item => item.date === date && item.shift === shift).length, 0);
     }
 
+    async function prepareScheduleFromDraft(draft) {
+      if (!isAdmin.value || !draft?.rows?.length) return;
+      if (scheduleEditMode.value) { alert('กรุณาบันทึกหรือยกเลิกโหมดแก้ไขปัจจุบันก่อน'); return; }
+      const effectiveDate = scheduleDraftEffectiveDate.value;
+      if (!effectiveDate || effectiveDate < draft.startDate || effectiveDate > draft.endDate) {
+        alert('วันที่เริ่มใช้ต้องอยู่ภายในช่วงวันที่ของ Draft'); return;
+      }
+      const draftCodes = [...new Set(draft.rows.map(row => String(row.code || '').trim()).filter(code => code && code !== '-'))];
+      if (!draftCodes.length) { alert('Draft นี้ไม่มีรหัสพนักงานสำหรับจับคู่'); return; }
+      const targetCycleId = cycleIdForDate(parseDate(effectiveDate));
+      const targetCycleIndex = payrollCycles.value.findIndex(cycle => cycle.id === targetCycleId);
+      if (targetCycleIndex < 0) { alert('ไม่พบรอบตารางที่ครอบคลุมวันที่เริ่มใช้ Draft'); return; }
+      scheduleDraftStageSummary.value = '';
+      scheduleDraftMessage.value = '';
+      // เลือกรอบที่จะมีผลก่อน เพื่อให้ตัวแก้ไขใช้ชุดตำแหน่งของรอบนั้น
+      if (selectedCycleIndex.value !== targetCycleIndex) {
+        selectedCycleIndex.value = targetCycleIndex;
+        await initSchedule();
+      }
+      adminEditStartDate.value = draft.startDate;
+      adminEditEndDate.value = draft.endDate;
+      const allDays = adminEditDays.value.map(day => ({ date: day.date }));
+      if (!await loadCyclesForDays(allDays)) { alert('โหลดตารางช่วง Draft ไม่ครบ กรุณาลองใหม่'); return; }
+      if (!gddlBoundaryLoaded.value) await loadGddlBoundaryCycles();
+      await beginScheduleEdit();
+      if (!scheduleEditMode.value) return;
+
+      const conflicts = [], unmatched = [], planned = [];
+      for (const draftRow of draft.rows) {
+        const code = String(draftRow.code || '').trim();
+        if (!code || code === '-') continue;
+        for (const entry of (draftRow.shifts || [])) {
+          const date = entry.date, shift = String(entry.shift || '').trim().toUpperCase();
+          if (!date || date < effectiveDate || date < adminEditStartDate.value || date > adminEditEndDate.value || !['D','N','H','PH','L'].includes(shift)) continue;
+          const cycleId = cycleIdForDate(parseDate(date));
+          const rows = adminEditDraftRows.value[cycleId] || [];
+          const matches = rows.filter(row => {
+            const person = rowOnDate(row, date);
+            return person && !person.isSpare && String(person.code || '').trim() === code;
+          });
+          if (matches.length !== 1) { (matches.length ? conflicts : unmatched).push(`${code} · ${formatDisplayDate(date)}`); continue; }
+          const cycle = payrollCycles.value.find(item => item.id === cycleId);
+          if (!cycle) { unmatched.push(`${code} · ${formatDisplayDate(date)}`); continue; }
+          const idx = utcDayNum(parseDate(date).getFullYear(), parseDate(date).getMonth(), parseDate(date).getDate()) - utcDayNum(cycle.startYear, cycle.startMonthNum - 1, 23);
+          const row = matches[0];
+          if (idx < 0 || idx >= row.shifts.length) { unmatched.push(`${code} · ${formatDisplayDate(date)}`); continue; }
+          planned.push({ cycleId, row, idx, date, shift });
+        }
+      }
+      if (conflicts.length || unmatched.length) {
+        cancelScheduleEdits();
+        alert(`หยุดเตรียม Draft ไว้ก่อน เพราะจับคู่รหัสพนักงานได้ไม่ครบ\nไม่พบ/จับคู่ซ้ำ ${unmatched.length + conflicts.length} รายการ\n${[...unmatched, ...conflicts].slice(0, 12).join('\n')}`);
+        return;
+      }
+      let changed = 0;
+      planned.forEach(item => {
+        if (item.row.shifts[item.idx] !== item.shift) { item.row.shifts[item.idx] = item.shift; changed++; }
+      });
+      adminEditDraftRows.value = { ...adminEditDraftRows.value };
+      scheduleEditDirty.value = scheduleEditHasChanges();
+      scheduleDraftStageSummary.value = `เตรียม “${draft.name}” ตั้งแต่ ${formatDisplayDate(effectiveDate)} แล้ว · จับคู่ ${draftCodes.length} รหัส · เปลี่ยนกะ ${changed} ช่อง · ยังไม่บันทึกลงตารางจริง`;
+      if (!changed) scheduleDraftMessage.value = 'ค่ากะในตารางจริงตรงกับ Draft อยู่แล้ว ไม่มีช่องเปลี่ยน';
+    }
+
     function csvCell(v) {
       let t = v === null || v === undefined ? '' : String(v);
       // กัน Excel ตีความข้อความที่ขึ้นต้นด้วย = + - @ เป็นสูตร (ไม่แตะตัวเลขและเครื่องหมาย '-' เดี่ยวๆ)
@@ -4936,6 +5002,7 @@ createApp({
     function resetScheduleEditState() {
       scheduleEditMode.value = false;
       scheduleEditDirty.value = false;
+      scheduleDraftStageSummary.value = '';
       scheduleEditOriginal.value = null;
       adminEditDraftRows.value = {};
       adminEditOriginalRows.value = {};
@@ -6281,7 +6348,9 @@ createApp({
       scheduleDraftBusy,
       scheduleDraftName,
       scheduleDraftImportName,
+      scheduleDraftEffectiveDate,
       scheduleDraftMessage,
+      scheduleDraftStageSummary,
       expandedScheduleDraftId,
       loadScheduleDrafts,
       saveCurrentScheduleAsDraft,
@@ -6289,6 +6358,7 @@ createApp({
       removeScheduleDraft,
       toggleScheduleDraft,
       scheduleDraftShiftTotal,
+      prepareScheduleFromDraft,
       scheduleEditRollbackTarget,
       loadScheduleEditHistory,
       rollbackLatestScheduleEdit,
