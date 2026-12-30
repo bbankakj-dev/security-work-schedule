@@ -602,6 +602,57 @@
             </label>
             <span class="pb-2 text-xs text-slate-500">เลือกได้ไม่เกิน 62 วัน · ถ้าช่วงวันที่ข้ามรอบเงินเดือน ระบบจะแสดงและบันทึกให้ครบทุก รอบที่เกี่ยวข้อง</span>
           </div>
+          <div class="rounded-xl border border-violet-200 bg-violet-50 p-4 space-y-3 no-print">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 class="font-bold text-violet-950">คลัง Draft ตารางเวร</h3>
+                <p class="text-xs text-violet-900">เก็บสำเนาเพื่อดูและเทียบตารางเท่านั้น ยังไม่แก้ตารางใช้งานจริง · นำเข้า CSV ได้โดยจับข้อมูลตามรหัสพนักงานภายหลัง</p>
+              </div>
+              <button @click="loadScheduleDrafts" :disabled="scheduleDraftBusy" class="rounded border border-violet-300 bg-white px-3 py-1.5 text-xs font-semibold disabled:opacity-50">{{ scheduleDraftBusy ? 'กำลังโหลด…' : 'โหลด Draft' }}</button>
+            </div>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              <div class="rounded-lg border border-violet-200 bg-white p-3 space-y-2">
+                <b class="text-sm">บันทึกสำเนาตารางที่เลือกอยู่</b>
+                <div class="flex flex-wrap gap-2">
+                  <input v-model="scheduleDraftName" class="min-w-52 flex-1 rounded border border-slate-300 px-2 py-1.5 text-sm" aria-label="ชื่อ Draft สำเนาตารางปัจจุบัน">
+                  <button @click="saveCurrentScheduleAsDraft" :disabled="!scheduleRowsReady" class="rounded bg-violet-700 px-3 py-1.5 text-sm font-bold text-white disabled:opacity-50">บันทึกเป็น Draft เก่า</button>
+                </div>
+                <p class="text-[11px] text-slate-500">ใช้เก็บตารางเดิมก่อนนำ Draft ใหม่มาเทียบ โดยไม่เขียนทับตารางจริง</p>
+              </div>
+              <div class="rounded-lg border border-violet-200 bg-white p-3 space-y-2">
+                <b class="text-sm">นำเข้า Draft จาก CSV</b>
+                <div class="flex flex-wrap gap-2">
+                  <input v-model="scheduleDraftImportName" class="min-w-52 flex-1 rounded border border-slate-300 px-2 py-1.5 text-sm" aria-label="ชื่อ Draft ที่นำเข้า">
+                  <label class="cursor-pointer rounded bg-sky-700 px-3 py-1.5 text-sm font-bold text-white">เลือก CSV
+                    <input type="file" accept=".csv,text/csv" class="hidden" @change="importScheduleDraftCsv">
+                  </label>
+                </div>
+                <p class="text-[11px] text-slate-500">เก็บลำดับที่อยู่ในไฟล์ไว้สำหรับดู Draft; ตอนเทียบหรือเตรียมนำไปใช้ จะจับคู่ด้วยรหัสพนักงาน ไม่ย้ายตัวตนตามเลขแถว</p>
+              </div>
+            </div>
+            <div v-if="scheduleDraftMessage" class="rounded border border-violet-200 bg-white px-3 py-2 text-sm text-violet-950">{{ scheduleDraftMessage }}</div>
+            <div v-if="!scheduleDraftsReady" class="text-sm text-slate-600">{{ scheduleDraftBusy ? 'กำลังโหลดคลัง Draft…' : 'กด “โหลด Draft” เพื่อดูรายการที่บันทึกไว้' }}</div>
+            <div v-else-if="!scheduleDrafts.length" class="rounded border border-dashed border-violet-300 bg-white p-3 text-sm text-slate-600">ยังไม่มี Draft · บันทึกสำเนาตารางเดิมก่อน แล้วนำเข้า CSV ของ Draft ใหม่</div>
+            <div v-for="draft in scheduleDrafts" :key="draft.id" class="rounded-lg border border-violet-200 bg-white">
+              <div class="flex flex-wrap items-center justify-between gap-2 p-3">
+                <button @click="toggleScheduleDraft(draft)" class="min-w-0 flex-1 text-left">
+                  <b>{{ draft.name }}</b>
+                  <span class="block text-xs text-slate-600">{{ formatDisplayDate(draft.startDate) }} – {{ formatDisplayDate(draft.endDate) }} · {{ (draft.rows || []).length }} แถว · {{ draft.source === 'active-schedule-snapshot' ? 'สำเนาตารางระบบ' : draft.source }}</span>
+                </button>
+                <div class="flex gap-2">
+                  <button @click="toggleScheduleDraft(draft)" class="rounded border border-violet-300 px-2 py-1 text-xs font-semibold">{{ expandedScheduleDraftId === draft.id ? 'ซ่อนตัวอย่าง' : 'ดูตัวอย่าง' }}</button>
+                  <button @click="removeScheduleDraft(draft)" class="rounded border border-rose-300 px-2 py-1 text-xs font-semibold text-rose-700">ลบ Draft</button>
+                </div>
+              </div>
+              <div v-if="expandedScheduleDraftId === draft.id" class="max-h-80 overflow-auto border-t border-violet-100">
+                <table class="min-w-full border-collapse text-xs">
+                  <thead class="sticky top-0 bg-violet-100"><tr><th class="border border-violet-200 p-1">No.</th><th class="border border-violet-200 p-1">ตำแหน่ง</th><th class="border border-violet-200 p-1">รหัส</th><th class="border border-violet-200 p-1">ชื่อ</th><th v-for="day in (draft.rows?.[0]?.shifts || [])" :key="draft.id+'-head-'+day.date" class="border border-violet-200 p-1 whitespace-nowrap">{{ formatDisplayDate(day.date) }}</th></tr></thead>
+                  <tbody><tr v-for="row in draft.rows" :key="draft.id+'-'+row.no+'-'+row.code"><td class="border border-violet-100 p-1 text-center">{{ row.no }}</td><td class="border border-violet-100 p-1">{{ row.position }}</td><td class="border border-violet-100 p-1">{{ row.code || '—' }}</td><td class="border border-violet-100 p-1">{{ row.name }}</td><td v-for="day in row.shifts" :key="draft.id+'-'+row.no+'-'+day.date" class="border border-violet-100 p-1 text-center">{{ day.shift }}</td></tr></tbody>
+                  <tfoot v-if="draft.rows?.length" class="sticky bottom-0 bg-violet-100 font-bold"><tr><td colspan="4" class="border border-violet-200 p-1">รวมกะ D</td><td v-for="day in draft.rows[0].shifts" :key="draft.id+'-d-'+day.date" class="border border-violet-200 p-1 text-center">{{ scheduleDraftShiftTotal(draft,day.date,'D') }}</td></tr><tr><td colspan="4" class="border border-violet-200 p-1">รวมกะ N</td><td v-for="day in draft.rows[0].shifts" :key="draft.id+'-n-'+day.date" class="border border-violet-200 p-1 text-center">{{ scheduleDraftShiftTotal(draft,day.date,'N') }}</td></tr></tfoot>
+                </table>
+              </div>
+            </div>
+          </div>
           <div v-if="scheduleEditMode" class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 no-print">
             โหมดแก้ไขเปิดอยู่ · คลิกเพื่อวนเปลี่ยน D → N → H · PH และ L มาจากรายการแจ้งคนลา · คลิกหัววันที่หรือชื่อเพื่อเน้นคอลัมน์/แถว · การแก้วันที่ย้อนหลังจะถามยืนยันก่อน · การเปลี่ยนแปลงยังไม่ลงตารางจริงจนกด “ยืนยันและบันทึก”
             <span v-if="scheduleEditDirty" class="font-bold"> · มีข้อมูลรอบันทึก</span>

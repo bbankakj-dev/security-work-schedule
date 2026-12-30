@@ -1346,6 +1346,16 @@ createApp({
     const scheduleAdminRowsCache = ref({});
     const scheduleEditHistory = ref([]);
     const scheduleEditHistoryError = ref('');
+    // Draft library is isolated from the live schedule. A draft only becomes
+    // operational after a later, explicit review and schedule save.
+    const scheduleDrafts = ref([]);
+    const scheduleDraftsReady = ref(false);
+    const scheduleDraftBusy = ref(false);
+    const scheduleDraftName = ref('Draft 2026_29 Person/Day');
+    const scheduleDraftImportName = ref('Draft 2027_28 Person/Day');
+    const scheduleDraftFile = ref(null);
+    const scheduleDraftMessage = ref('');
+    const expandedScheduleDraftId = ref('');
     const positionTransfers = ref([]);
     const transferDrafts = ref([]);
     const transferDate = ref('');
@@ -3656,6 +3666,129 @@ createApp({
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
+    async function loadScheduleDrafts() {
+      if (!isAdmin.value || scheduleDraftBusy.value) return;
+      scheduleDraftBusy.value = true;
+      try {
+        let drafts = null;
+        if (CLOUD_ENABLED) {
+          const snap = await fbDb.collection('settings').doc('schedule_drafts').get();
+          drafts = snap.exists ? snap.data()?.drafts : [];
+        } else drafts = safeParse('sws_schedule_drafts', []);
+        scheduleDrafts.value = Array.isArray(drafts) ? drafts : [];
+        scheduleDraftsReady.value = true;
+        scheduleDraftMessage.value = '';
+      } catch (error) {
+        scheduleDraftMessage.value = 'โหลด Draft ไม่สำเร็จ ตรวจการเชื่อมต่อและสิทธิ์ Admin แล้วลองใหม่';
+        console.error('loadScheduleDrafts', error);
+      } finally { scheduleDraftBusy.value = false; }
+    }
+
+    async function persistScheduleDrafts(nextDrafts) {
+      const normalized = (nextDrafts || []).slice(0, 30);
+      if (CLOUD_ENABLED) {
+        await fbDb.collection('settings').doc('schedule_drafts').set({
+          drafts: plain(normalized), updatedAt: new Date().toISOString(),
+          updatedBy: currentUser.value?.name || currentUser.value?.username || 'Admin'
+        });
+      } else localStorage.setItem('sws_schedule_drafts', JSON.stringify(normalized));
+      scheduleDrafts.value = normalized;
+    }
+
+    async function saveCurrentScheduleAsDraft() {
+      if (!isAdmin.value || !scheduleDraftName.value.trim()) { alert('กรุณาระบุชื่อ Draft'); return; }
+      if (!scheduleRowsReady.value || !adminEditDays.value.length) { alert('กำลังโหลดตาราง กรุณารอสักครู่'); return; }
+      const rows = (adminEditGridRows.value || []).map(row => ({
+        no: Number(row.no), position: row.position || '', code: row.code || '', name: row.name || '',
+        shifts: adminEditDays.value.map(day => ({ date: day.dateString, shift: adminEditDisplayShift(row, day.dateString) || '-' }))
+      }));
+      if (!rows.length) { alert('ไม่พบข้อมูลตารางสำหรับบันทึก Draft'); return; }
+      const draft = {
+        id: `draft-${Date.now()}`, name: scheduleDraftName.value.trim(),
+        startDate: adminEditStartDate.value, endDate: adminEditEndDate.value,
+        source: 'active-schedule-snapshot', savedAt: new Date().toISOString(), rows
+      };
+      try {
+        await persistScheduleDrafts([draft, ...scheduleDrafts.value.filter(item => item.name !== draft.name)]);
+        scheduleDraftMessage.value = `บันทึก “${draft.name}” แล้ว · ตารางใช้งานจริงไม่เปลี่ยน`;
+      } catch (error) { scheduleDraftMessage.value = 'บันทึก Draft ไม่สำเร็จ กรุณาตรวจการเชื่อมต่อ'; console.error('saveCurrentScheduleAsDraft', error); }
+    }
+
+    function parseScheduleCsv(text) {
+      const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter(line => line.trim());
+      const parseLine = line => {
+        const cells = []; let value = '', quoted = false;
+        for (let i = 0; i < line.length; i++) {
+          const ch = line[i];
+          if (ch === '"' && quoted && line[i + 1] === '"') { value += '"'; i++; }
+          else if (ch === '"') quoted = !quoted;
+          else if (ch === ',' && !quoted) { cells.push(value); value = ''; }
+          else value += ch;
+        }
+        cells.push(value); return cells;
+      };
+      const parsed = lines.map(parseLine);
+      const headerIndex = parsed.findIndex(row => row[0]?.trim().toLowerCase() === 'no.' && /ตำแหน่ง/.test(row[1] || ''));
+      if (headerIndex < 0) throw new Error('ไม่พบหัวตาราง No.,ตำแหน่ง,รหัส,ชื่อ-สกุล');
+      const headers = parsed[headerIndex];
+      const dateHeaders = headers.slice(4).map(value => {
+        const m = String(value || '').trim().match(/^(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?$/);
+        if (!m) return null;
+        return { day: Number(m[1]), month: Number(m[2]), year: m[3] ? Number(m[3].length === 2 ? `20${m[3]}` : m[3]) : null };
+      });
+      const rows = parsed.slice(headerIndex + 1).filter(row => /^\d+$/.test(String(row[0] || '').trim()) && row.length >= 5).map(row => ({
+        no: Number(row[0]), position: String(row[1] || '').trim(), code: String(row[2] || '').trim(),
+        name: String(row[3] || '').trim(), rawShifts: row.slice(4, 4 + dateHeaders.length).map(value => String(value || '').trim().toUpperCase())
+      }));
+      if (!rows.length || !dateHeaders.length) throw new Error('ไม่พบแถวพนักงานหรือคอลัมน์วันที่');
+      const first = parseDate(adminEditStartDate.value);
+      const datedHeaders = dateHeaders.map((item, index) => {
+        if (!item) return null;
+        let year = item.year || first.getFullYear();
+        if (!item.year && index > 0 && item.month < dateHeaders[index - 1]?.month) year++;
+        return `${year}-${String(item.month).padStart(2,'0')}-${String(item.day).padStart(2,'0')}`;
+      });
+      return rows.map(row => ({
+        no: row.no, position: row.position, code: row.code, name: row.name,
+        shifts: row.rawShifts.map((shift, index) => ({ date: datedHeaders[index], shift: shift || '-' })).filter(item => item.date)
+      }));
+    }
+
+    async function importScheduleDraftCsv(event) {
+      const file = event?.target?.files?.[0];
+      if (!file || !isAdmin.value) return;
+      if (!scheduleDraftImportName.value.trim()) { alert('กรุณาระบุชื่อ Draft'); event.target.value = ''; return; }
+      try {
+        const rows = parseScheduleCsv(await file.text());
+        const dates = rows.flatMap(row => row.shifts.map(item => item.date)).sort();
+        const draft = {
+          id: `draft-${Date.now()}`, name: scheduleDraftImportName.value.trim(),
+          startDate: dates[0], endDate: dates.at(-1), source: file.name,
+          savedAt: new Date().toISOString(), rows
+        };
+        await persistScheduleDrafts([draft, ...scheduleDrafts.value.filter(item => item.name !== draft.name)]);
+        scheduleDraftMessage.value = `นำเข้า “${draft.name}” แล้ว ${rows.length} แถว · ข้อมูลใช้งานจริงไม่เปลี่ยน`;
+      } catch (error) {
+        scheduleDraftMessage.value = `นำเข้า CSV ไม่สำเร็จ: ${error.message || 'รูปแบบไฟล์ไม่ตรง'}`;
+      } finally { event.target.value = ''; }
+    }
+
+    async function removeScheduleDraft(draft) {
+      if (!isAdmin.value || !draft || !confirm(`ลบ Draft “${draft.name}” ออกจากคลัง?`)) return;
+      try {
+        await persistScheduleDrafts(scheduleDrafts.value.filter(item => item.id !== draft.id));
+        scheduleDraftMessage.value = `ลบ “${draft.name}” แล้ว`;
+      } catch (error) { scheduleDraftMessage.value = 'ลบ Draft ไม่สำเร็จ'; console.error('removeScheduleDraft', error); }
+    }
+
+    function toggleScheduleDraft(draft) {
+      expandedScheduleDraftId.value = expandedScheduleDraftId.value === draft.id ? '' : draft.id;
+    }
+
+    function scheduleDraftShiftTotal(draft, date, shift) {
+      return (draft?.rows || []).reduce((total, row) => total + (row.shifts || []).filter(item => item.date === date && item.shift === shift).length, 0);
+    }
+
     function csvCell(v) {
       let t = v === null || v === undefined ? '' : String(v);
       // กัน Excel ตีความข้อความที่ขึ้นต้นด้วย = + - @ เป็นสูตร (ไม่แตะตัวเลขและเครื่องหมาย '-' เดี่ยวๆ)
@@ -5606,7 +5739,7 @@ createApp({
       }
       currentTab.value = tab;
       if (tab === 'schedule_admin') requestAnimationFrame(updateAdminStickyOffset);
-      if (tab === 'schedule_admin') loadScheduleEditHistory();
+      if (tab === 'schedule_admin') { loadScheduleEditHistory(); loadScheduleDrafts(); }
     }
 
     // =========================================================================
@@ -6075,7 +6208,7 @@ createApp({
         adminEditStartDate.value = fmtDate(new Date(c.startYear, c.startMonthNum - 1, 23));
         adminEditEndDate.value = fmtDate(new Date(c.endYear, c.endMonthNum - 1, 22));
       }
-      if (currentTab.value === 'schedule_admin') loadScheduleEditHistory();
+      if (currentTab.value === 'schedule_admin') { loadScheduleEditHistory(); loadScheduleDrafts(); }
     });
 
     watch([billingStartDate, billingEndDate], () => {
@@ -6127,6 +6260,19 @@ createApp({
       adminEditLastChange,
       scheduleEditHistory,
       scheduleEditHistoryError,
+      scheduleDrafts,
+      scheduleDraftsReady,
+      scheduleDraftBusy,
+      scheduleDraftName,
+      scheduleDraftImportName,
+      scheduleDraftMessage,
+      expandedScheduleDraftId,
+      loadScheduleDrafts,
+      saveCurrentScheduleAsDraft,
+      importScheduleDraftCsv,
+      removeScheduleDraft,
+      toggleScheduleDraft,
+      scheduleDraftShiftTotal,
       scheduleEditRollbackTarget,
       loadScheduleEditHistory,
       rollbackLatestScheduleEdit,
