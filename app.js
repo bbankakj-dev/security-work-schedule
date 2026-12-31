@@ -4029,7 +4029,13 @@ createApp({
           if (matchedTargets.has(target) || /fire\s*man|spare\s*relief\s*pool/i.test(String(target.position || '')) || target.isReliefPool) return true;
           const person = rowOnDate(target, cycleDays[0].dateString);
           const code = person?.code || target.code;
-          return hasEmployeeCode(code);
+          if (hasEmployeeCode(code)) return true;
+          // This transition removes one Guard vacancy. Preserve other
+          // code-less service rows, especially the Reception vacancy that
+          // remains part of the roster even when its row number moved.
+          const vacantPosition = String(person?.position || target.position || '')
+            .replace(/\s*\([^)]*\)/g, '').trim().toLowerCase();
+          return vacantPosition !== 'guard';
         });
       }
       }
