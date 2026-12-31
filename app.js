@@ -3949,8 +3949,9 @@ createApp({
       };
       for (const target of rows) {
         // Fireman rest rotation is owned by the Master engine. The relief-pool
-        // row, however, follows its explicit Draft pattern while remaining
-        // excluded from contractual headcount below.
+        // row follows its explicit Draft pattern and contributes planned
+        // coverage when it carries a D/N shift; actual attendance is still
+        // credited only when a spare arrival is recorded.
         if (/spare\s*relief\s*pool/i.test(String(target.position || ''))) {
           // Keep matching by the stable relief-pool code / No.40 row.
         } else if (/fire\s*man/i.test(String(target.position || ''))) continue;
@@ -3961,7 +3962,12 @@ createApp({
           const rawCode = String(person?.code || target.code || '').trim();
           const code = hasEmployeeCode(rawCode) ? rawCode : '';
           let patternRow = patternRows.get(code);
-          if (!patternRow && !code) patternRow = matchVacantPatternRow(target, date);
+          // The app keeps SPARE-RELIEF as a stable internal code, while CSVs
+          // commonly export No.40 with a dash. Let that dedicated row match
+          // its same-No./same-position Draft row even though the target has
+          // an internal code.
+          const isReliefPool = !!target.isReliefPool || /spare\s*relief\s*pool/i.test(String(target.position || ''));
+          if (!patternRow && (!code || isReliefPool)) patternRow = matchVacantPatternRow(target, date);
           if (!patternRow) continue;
           const shift = String(scheduleDraftShiftForDate(patternRow, date, { startDate: plan.patternStartDate }, repeatDays) || '').toUpperCase();
           if (['D', 'N', 'H', 'PH', 'L'].includes(shift)) {
