@@ -4098,9 +4098,6 @@ createApp({
 
     function scheduleDraftGddlViolations(draft, effectiveFrom) {
       if (!scheduleRowsReady.value) return [{ name: 'ตารางรอบก่อนหน้า', reason: 'ยังโหลดตารางปัจจุบันไม่ครบ จึงตรวจความต่อเนื่องก่อนวันเริ่มไม่ได้' }];
-      const cycle = currentCycle.value;
-      const cycleDays = getCycleDays(cycle);
-      const cycleIndex = new Map(cycleDays.map((day, index) => [day.dateString, index]));
       const start = parseDate(effectiveFrom);
       const monday = new Date(start);
       monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
@@ -4135,13 +4132,18 @@ createApp({
           const dateString = fmtDate(date);
           let shift = '';
           if (dateString < effectiveFrom) {
-            const index = cycleIndex.get(dateString);
-            const priorRow = index === undefined ? null : scheduleData.value.find(row => {
+            const priorContext = getCycleContext(cycleIdForDate(date));
+            const index = priorContext
+              ? utcDayNum(date.getFullYear(), date.getMonth(), date.getDate()) - priorContext.startDayNum
+              : -1;
+            const priorRow = !priorContext || index < 0 || index >= priorContext.rows.length
+              ? null
+              : priorContext.rows.find(row => {
               const person = rowOnDate(row, dateString);
               return !person?.isSpare && String(person?.code || '').trim() === code;
             });
-            if (index === undefined || !priorRow) missingPriorDate = true;
-            else shift = String(priorRow.shifts?.[index] || '').toUpperCase();
+            if (!priorContext || index < 0 || !priorRow) missingPriorDate = true;
+            else shift = String(getEffectiveShift(priorRow, index, dateString) || '').toUpperCase();
           } else {
             shift = String(draftRow.masterFireman
               ? getPatternShift(Number(draftRow.no) - 1, date)
@@ -4188,6 +4190,16 @@ createApp({
       const effectiveTo = scheduleDraftContinuous.value ? '' : scheduleDraftUseUntilDate.value;
       if (!effectiveFrom || (!scheduleDraftContinuous.value && (!effectiveTo || effectiveTo < effectiveFrom))) {
         alert('กรุณากำหนดวันเริ่มใช้ และวันสิ้นสุดที่ไม่ก่อนวันเริ่ม');
+        return;
+      }
+      const boundaryStart = parseDate(effectiveFrom);
+      boundaryStart.setDate(boundaryStart.getDate() - ((boundaryStart.getDay() + 6) % 7));
+      const priorDays = [];
+      for (const day = new Date(boundaryStart); day < parseDate(effectiveFrom); day.setDate(day.getDate() + 1)) {
+        priorDays.push({ date: new Date(day) });
+      }
+      if (priorDays.length && !await loadCyclesForDays(priorDays)) {
+        alert('โหลดตารางรอบก่อนหน้าสำหรับตรวจ GDDL ไม่ครบ กรุณารอสักครู่แล้วลองอีกครั้ง');
         return;
       }
       const gddlViolations = scheduleDraftGddlViolations(draft, effectiveFrom);
