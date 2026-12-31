@@ -3894,6 +3894,43 @@ createApp({
       const patternRowsByNo = new Map(plan.rows.map(row => [Number(row.no), row]).filter(([no]) => Number.isFinite(no)));
       if (!patternRows.size && !patternRowsByNo.size) return rows;
       const cycleDays = getCycleDays(cycle);
+      const positionKey = value => String(value || '').trim()
+        .replace(/\s*\([^)]*\)/g, '')
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+      const matchVacantPatternRow = (target, date) => {
+        const person = rowOnDate(target, date);
+        const targetPosition = positionKey(person?.position || target.position);
+        if (!targetPosition) return null;
+        const direct = patternRowsByNo.get(Number(target.no));
+        if (direct && Number(direct.no) !== 40 && !hasEmployeeCode(direct.code)
+          && positionKey(direct.position) === targetPosition) return direct;
+
+        // When a vacancy/reduced slot was moved to another display No. in the
+        // Draft, match it by its unchanged pre-transition shift signature.
+        // D/N/H before effectiveFrom are historical identity clues; blank
+        // shifts after effectiveFrom are the change to apply, not identity.
+        const priorDays = cycleDays.map((day, index) => ({ day, index }))
+          .filter(({ day }) => day.dateString >= plan.patternStartDate && day.dateString < plan.effectiveFrom);
+        const candidates = plan.rows.filter(row => Number(row.no) !== 40 && !hasEmployeeCode(row.code)
+          && positionKey(row.position) === targetPosition);
+        const scored = candidates.map(row => {
+          let compared = 0;
+          let matches = 0;
+          for (const { day, index } of priorDays) {
+            const expected = String(scheduleDraftShiftForDate(row, day.dateString, { startDate: plan.patternStartDate }, 0) || '').toUpperCase();
+            const actual = String(target.shifts?.[index] || '').toUpperCase();
+            if (!['D', 'N', 'H', 'PH', 'L'].includes(expected) || !['D', 'N', 'H', 'PH', 'L'].includes(actual)) continue;
+            compared++;
+            if (expected === actual) matches++;
+          }
+          return { row, compared, matches };
+        }).filter(item => item.compared >= 3 && item.matches === item.compared);
+        if (!scored.length) return null;
+        const maxCompared = Math.max(...scored.map(item => item.compared));
+        const best = scored.filter(item => item.compared === maxCompared);
+        return best.length === 1 ? best[0].row : null;
+      };
       for (const target of rows) {
         // A vacant contracted position may also be tagged isSpare for display;
         // only the dedicated No.40 relief-pool row is excluded here.
@@ -3905,12 +3942,7 @@ createApp({
           const rawCode = String(person?.code || target.code || '').trim();
           const code = hasEmployeeCode(rawCode) ? rawCode : '';
           let patternRow = patternRows.get(code);
-          if (!patternRow && !code) {
-            const byNo = patternRowsByNo.get(Number(target.no));
-            const targetPosition = String(person?.position || target.position || '').trim().replace(/\s+/g, ' ').toLowerCase();
-            const patternPosition = String(byNo?.position || '').trim().replace(/\s+/g, ' ').toLowerCase();
-            if (byNo && Number(byNo.no) !== 40 && targetPosition && targetPosition === patternPosition) patternRow = byNo;
-          }
+          if (!patternRow && !code) patternRow = matchVacantPatternRow(target, date);
           if (!patternRow) continue;
           const shift = String(scheduleDraftShiftForDate(patternRow, date, { startDate: plan.patternStartDate }, repeatDays) || '').toUpperCase();
           if (['D', 'N', 'H', 'PH', 'L'].includes(shift)) {
