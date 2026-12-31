@@ -1125,7 +1125,7 @@
                 </thead>
                 <tbody>
                   <tr v-for="r in schedPrint.rows" :key="r.key" :class="r.isSpare ? 'bg-slate-50' : ''">
-                    <td class="p-0.5 border border-slate-300">{{ r.no }}</td>
+                    <td class="p-0.5 border border-slate-300">{{ r.displayNo }}</td>
                     <td class="p-0.5 border border-slate-300 text-left whitespace-nowrap">{{ r.position }}</td>
                     <td class="p-0.5 border border-slate-300 font-mono whitespace-nowrap">{{ r.code || '-' }}</td>
                     <td class="p-0.5 border border-slate-300 text-left whitespace-nowrap font-semibold">{{ r.name }}</td>
@@ -2141,7 +2141,7 @@
               </thead>
               <tbody class="divide-y divide-slate-200">
                 <tr v-for="g in billingGuardSummaries" :key="g.key">
-                  <td class="p-1 border-r border-slate-200 text-center">{{ g.no }}</td>
+                  <td class="p-1 border-r border-slate-200 text-center">{{ g.displayNo }}</td>
                   <td class="p-1 border-r border-slate-200">{{ g.position }}</td>
                   <td class="p-1 border-r border-slate-200 font-mono">{{ g.code || '-' }}</td>
                   <td class="p-1 border-r border-slate-200 font-semibold">{{ g.name }}</td>
@@ -2564,7 +2564,7 @@
               </thead>
               <tbody class="divide-y divide-slate-200">
                 <tr v-for="r in wageSummaries" :key="r.key" :class="r.isSpare ? 'bg-slate-100/70 text-slate-400' : 'hover:bg-amber-50/50'">
-                  <td class="p-1.5 border border-slate-200 text-center">{{ r.no }}</td>
+                  <td class="p-1.5 border border-slate-200 text-center">{{ r.displayNo }}</td>
                   <td class="p-1.5 border border-slate-200 text-left font-mono">{{ r.code || '-' }}</td>
                   <td class="p-1.5 border border-slate-200 text-left font-semibold text-slate-900">
                     <button @click="selectedWageGuardDetail = r" class="text-left hover:text-sky-700 hover:underline">{{ r.name }}</button>
@@ -3174,3 +3174,4 @@
   <script src="app.js?v=daily-reduction-3"></script>
 </body>
 </html>
+

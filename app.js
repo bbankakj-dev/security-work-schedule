@@ -3469,8 +3469,8 @@ createApp({
         });
       });
 
-      return [...acc.values()].sort((a, b) => a.no - b.no).map(sum => ({
-        ...sum, totalWorkDays: sum.dayShifts + sum.nightShifts + sum.phDays
+      return [...acc.values()].sort((a, b) => a.no - b.no).map((sum, index) => ({
+        ...sum, displayNo: index + 1, totalWorkDays: sum.dayShifts + sum.nightShifts + sum.phDays
       }));
     });
 
@@ -3490,7 +3490,7 @@ createApp({
     });
 
     function printBilling() {
-      const d = currentCycleDays.value;
+      const d = billingDays.value;
       printNamedReport(reportName('สรุปยอดวางบิล','รวม',d[0]?.dateString,d[d.length-1]?.dateString));
     }
 
@@ -3577,10 +3577,10 @@ createApp({
           p.shifts[cellIdx] = getEffectiveShift(r, c.idx, dateString) || '-';
         });
       });
-      const rows = [...personMap.values()].sort((a, b) => a.no - b.no).map(p => {
+      const rows = [...personMap.values()].sort((a, b) => a.no - b.no).map((p, index) => {
         const cnt = ch => p.shifts.filter(x => x === ch).length;
         const d = cnt('D'), n = cnt('N'), ph = cnt('PH');
-        return { ...p, d, n, ph, h: cnt('H'), r: cnt('R'), l: cnt('L'), workDays: d + n + ph };
+        return { ...p, displayNo: index + 1, d, n, ph, h: cnt('H'), r: cnt('R'), l: cnt('L'), workDays: d + n + ph };
       });
       const stats = days.map((day, i) => {
         const c = cells[i];
@@ -4376,7 +4376,7 @@ createApp({
       const lines = [];
       lines.push([`ตารางเวรรวม ${formatDisplayDate(schedStartDate.value)} ถึง ${formatDisplayDate(schedEndDate.value)}`]);
       lines.push(['No.', 'ตำแหน่ง', 'รหัส', 'ชื่อ-สกุล', ...days.map(d => `${d.dayNumber}/${d.monthNumber} ${d.dayName}`), 'D', 'N', 'PH', 'หยุด (H)', 'ลดจุด (R)', 'ลา (L)', 'รวมวันทำงาน']);
-      rows.forEach(r => lines.push([r.no, r.position, r.code || '-', r.name, ...r.shifts, r.d, r.n, r.ph, r.h, r.r, r.l, r.workDays]));
+      rows.forEach(r => lines.push([r.displayNo, r.position, r.code || '-', r.name, ...r.shifts, r.d, r.n, r.ph, r.h, r.r, r.l, r.workDays]));
       lines.push([]);
       [['D', 'กะเช้า'], ['N', 'กะดึก']].forEach(([k, label]) => {
         lines.push(['', '', '', `${label}: ขอสแปร์`, ...stats.map(s => (s ? s[k].requested : ''))]);
@@ -4431,7 +4431,7 @@ createApp({
       if (section === 'regular') {
         lines.push(['1. ตารางเวรรวม และสรุปสแปร์รายวัน']);
         lines.push(['No.', 'ตำแหน่ง', 'รหัส', 'ชื่อ-นามสกุล', ...dayHeads, 'D', 'N', 'PH', 'H', 'R', 'L', 'รวมวัน']);
-        rows.forEach(r => lines.push([r.no, r.position, r.code || '-', r.name, ...r.shifts, r.d, r.n, r.ph, r.h, r.r, r.l, r.workDays]));
+        rows.forEach(r => lines.push([r.displayNo, r.position, r.code || '-', r.name, ...r.shifts, r.d, r.n, r.ph, r.h, r.r, r.l, r.workDays]));
         lines.push([]);
         [['D', 'กะเช้า'], ['N', 'กะดึก']].forEach(([k, label]) => {
           lines.push([`${label}: ขอสแปร์`, ...stats.map(s => s ? s[k].requested : '')]);
@@ -5230,6 +5230,7 @@ createApp({
           return {
             key: guard.key || String(guard.no),
             no: guard.no,
+            displayNo: guard.displayNo ?? guard.no,
             code: guard.code,
             name: guard.name,
             position: guard.position,
@@ -5365,7 +5366,7 @@ createApp({
       wageSummaries.value.forEach(r => {
         const bd = r.positionBreakdown.map(p => `${p.label} ${p.days}วันx${p.rate}=${p.amount}`).join(' | ');
         lines.push([
-          r.no, r.code || '-', r.name, r.position, r.normalDays, r.phDays, r.phDaysWorked, r.phDaysOff, r.workDays, r.leaveDays, r.swappedDays,
+          r.displayNo, r.code || '-', r.name, r.position, r.normalDays, r.phDays, r.phDaysWorked, r.phDaysOff, r.workDays, r.leaveDays, r.swappedDays,
           r.totalBase, r.totalOt125, r.totalHolidayBase, r.totalOt250, r.totalPositionPay, bd, r.diligencePay, r.totalPay,
           r.isSpare ? 'ตำแหน่งว่าง (ไม่รวมในยอดรวม)' : ''
         ]);
