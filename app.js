@@ -1354,6 +1354,9 @@ createApp({
     const scheduleDraftName = ref('Draft 2026_29 Person/Day');
     const scheduleDraftImportName = ref('Draft 2027_28 Person/Day');
     const scheduleDraftEffectiveDate = ref('2027-02-01');
+    const scheduleDraftUseUntilDate = ref('');
+    const scheduleDraftContinuous = ref(true);
+    const approvedSchedulePlan = ref(null);
     const scheduleDraftFile = ref(null);
     const scheduleDraftMessage = ref('');
     const scheduleDraftStageSummary = ref('');
@@ -1602,7 +1605,7 @@ createApp({
         shifts: cycleDays.map(d => getPatternShift(39, d.date))
       });
 
-      return rows;
+      return applyApprovedRecurringDraft(rows, cycle);
     }
 
     function adminShiftOverrideMap(adminDoc, cycle, rowNo) {
@@ -1640,6 +1643,14 @@ createApp({
       return applyAdminScheduleOverrides(rows, Array.isArray(docs) ? docs : [], cycle);
     }
 
+    function subscribeApprovedSchedulePlan() {
+      if (!CLOUD_ENABLED || unsubApprovedSchedulePlan) return;
+      unsubApprovedSchedulePlan = fbDb.collection('settings').doc('schedule_drafts').onSnapshot(snap => {
+        approvedSchedulePlan.value = snap.exists ? (snap.data()?.approvedPlan || null) : null;
+        if (scheduleRowsReady.value && !scheduleEditMode.value) initSchedule();
+      }, error => console.warn('อ่านแม่แบบ Draft ที่อนุมัติแล้วไม่ได้', error));
+    }
+
     function initSchedule() {
       const cycle = currentCycle.value;
       if (CLOUD_ENABLED) {
@@ -1654,6 +1665,7 @@ createApp({
         // รอบปัจจุบันใช้ทะเบียนล่าสุด และคุมการนับย้อนหลังด้วยวันที่เริ่มงาน
         applyRosterHistoryToCycle(saved, cycle);
         syncRowsWithRoster(saved);
+        applyApprovedRecurringDraft(saved, cycle);
         scheduleData.value = applyLocalAdminOverrides(saved, cycle);
         scheduleRowsReady.value = true;
         return;
@@ -3669,17 +3681,23 @@ createApp({
     }
 
     async function loadScheduleDrafts() {
-      if (!isAdmin.value || scheduleDraftBusy.value) return;
+      if (scheduleDraftBusy.value) return;
       scheduleDraftBusy.value = true;
       try {
         let drafts = null;
         if (CLOUD_ENABLED) {
           const snap = await fbDb.collection('settings').doc('schedule_drafts').get();
-          drafts = snap.exists ? snap.data()?.drafts : [];
-        } else drafts = safeParse('sws_schedule_drafts', []);
+          const data = snap.exists ? snap.data() : {};
+          drafts = data?.drafts;
+          approvedSchedulePlan.value = data?.approvedPlan || null;
+        } else {
+          drafts = safeParse('sws_schedule_drafts', []);
+          approvedSchedulePlan.value = safeParse('sws_approved_schedule_plan', null);
+        }
         scheduleDrafts.value = Array.isArray(drafts) ? drafts : [];
         scheduleDraftsReady.value = true;
         scheduleDraftMessage.value = '';
+        if (scheduleRowsReady.value && !scheduleEditMode.value) initSchedule();
       } catch (error) {
         scheduleDraftMessage.value = 'โหลด Draft ไม่สำเร็จ ตรวจการเชื่อมต่อและสิทธิ์ Admin แล้วลองใหม่';
         console.error('loadScheduleDrafts', error);
@@ -3691,9 +3709,13 @@ createApp({
       if (CLOUD_ENABLED) {
         await fbDb.collection('settings').doc('schedule_drafts').set({
           drafts: plain(normalized), updatedAt: new Date().toISOString(),
-          updatedBy: currentUser.value?.name || currentUser.value?.username || 'Admin'
+          updatedBy: currentUser.value?.name || currentUser.value?.username || 'Admin',
+          approvedPlan: plain(approvedSchedulePlan.value)
         });
-      } else localStorage.setItem('sws_schedule_drafts', JSON.stringify(normalized));
+      } else {
+        localStorage.setItem('sws_schedule_drafts', JSON.stringify(normalized));
+        localStorage.setItem('sws_approved_schedule_plan', JSON.stringify(approvedSchedulePlan.value));
+      }
       scheduleDrafts.value = normalized;
     }
 
@@ -3815,14 +3837,31 @@ createApp({
 
     function scheduleDraftRepeatDays(draft) {
       const saved = Number(draft?.repeatDays);
-      if (Number.isInteger(saved) && saved >= 7) return saved;
-      // Backward compatibility for the already-imported 2027 CSV Draft.
       // Snapshot drafts are archival copies and must stay date-bound.
       if (draft?.source === 'active-schedule-snapshot') return 0;
       const dates = [...new Set((draft?.rows || []).flatMap(row => (row.shifts || []).map(item => item.date).filter(Boolean)))].sort();
-      if (dates.length < 28 || !draft?.startDate) return 0;
       const serial = value => { const [y, m, d] = value.split('-').map(Number); return Math.floor(Date.UTC(y, m - 1, d) / 86400000); };
-      return serial(dates[27]) - serial(dates[0]) === 27 ? 28 : 0;
+      const repeatDays = Number.isInteger(saved) && saved >= 7 ? saved : (dates.length >= 28 && serial(dates[27]) - serial(dates[0]) === 27 ? 28 : 0);
+      if (!repeatDays || !draft?.startDate || dates.length < repeatDays || serial(dates[repeatDays - 1]) - serial(dates[0]) !== repeatDays - 1) return 0;
+
+      // A reusable 4-week pattern must have the same planned D/N headcount on
+      // each occurrence of a weekday. This rejects transition CSVs that mix
+      // the old 19-person roster with the new 18-person roster.
+      const weekdayCounts = new Map();
+      for (const date of dates.slice(0, repeatDays)) {
+        const [y, m, d] = date.split('-').map(Number);
+        const weekday = new Date(y, m - 1, d).getDay();
+        let dayCount = 0, nightCount = 0;
+        for (const row of draft.rows || []) {
+          const shift = String((row.shifts || []).find(item => item.date === date)?.shift || '').toUpperCase();
+          if (shift === 'D' || shift === 'PH') dayCount++;
+          if (shift === 'N') nightCount++;
+        }
+        const counts = `${dayCount}/${nightCount}`;
+        if (weekdayCounts.has(weekday) && weekdayCounts.get(weekday) !== counts) return 0;
+        weekdayCounts.set(weekday, counts);
+      }
+      return repeatDays;
     }
 
     function scheduleDraftCanPrepare(draft) {
@@ -3840,13 +3879,89 @@ createApp({
       return (row.shifts || []).find(item => item.date === sourceDate)?.shift || '';
     }
 
+    function applyApprovedRecurringDraft(rows, cycle) {
+      const plan = approvedSchedulePlan.value;
+      if (!Array.isArray(rows) || !cycle || plan?.status !== 'APPROVED' || !Array.isArray(plan.rows) || Number(plan.repeatDays) !== 28) return rows;
+      const patternRows = new Map(plan.rows.map(row => [String(row.code || '').trim(), row]).filter(([code]) => code && code !== '-'));
+      if (!patternRows.size) return rows;
+      const cycleDays = getCycleDays(cycle);
+      for (const target of rows) {
+        if (target.isSpare || Number(target.no) === 40) continue;
+        for (let index = 0; index < cycleDays.length; index++) {
+          const date = cycleDays[index].dateString;
+          if (date < plan.effectiveFrom || (plan.effectiveTo && date > plan.effectiveTo)) continue;
+          const person = rowOnDate(target, date);
+          const code = String(person?.code || target.code || '').trim();
+          const patternRow = patternRows.get(code);
+          if (!patternRow) continue;
+          const shift = String(scheduleDraftShiftForDate(patternRow, date, { startDate: plan.patternStartDate }, 28) || '').toUpperCase();
+          if (['D', 'N', 'H', 'PH', 'L'].includes(shift)) target.shifts[index] = shift;
+        }
+      }
+      return rows;
+    }
+
+    async function approveScheduleDraftForOngoingUse(draft) {
+      if (!isAdmin.value || !draft?.rows?.length || scheduleEditMode.value) return;
+      const repeatDays = scheduleDraftRepeatDays(draft);
+      if (repeatDays !== 28) {
+        alert('Draft นี้ยังอนุมัติใช้ต่อเนื่องไม่ได้ ต้องเป็นแพตเทิร์น 28 วันต่อเนื่องและยอดกะ D/N ของแต่ละวันในสัปดาห์ต้องคงที่');
+        return;
+      }
+      const effectiveFrom = scheduleDraftEffectiveDate.value;
+      const effectiveTo = scheduleDraftContinuous.value ? '' : scheduleDraftUseUntilDate.value;
+      if (!effectiveFrom || (!scheduleDraftContinuous.value && (!effectiveTo || effectiveTo < effectiveFrom))) {
+        alert('กรุณากำหนดวันเริ่มใช้ และวันสิ้นสุดที่ไม่ก่อนวันเริ่ม');
+        return;
+      }
+      const confirmed = confirm(`อนุมัติ “${draft.name}” เป็นตารางแม่แบบ ${scheduleDraftContinuous.value ? 'แบบใช้ต่อเนื่องไม่กำหนดวันสิ้นสุด' : `ตั้งแต่ ${formatDisplayDate(effectiveFrom)} ถึง ${formatDisplayDate(effectiveTo)}`}?\n\nระบบจะใช้แพตเทิร์น 28 วันนี้กับทุกรอบที่อยู่ในช่วงดังกล่าวโดยอัตโนมัติ ไม่ต้องยืนยันซ้ำรายเดือน`);
+      if (!confirmed) return;
+      const previousPlan = approvedSchedulePlan.value;
+      approvedSchedulePlan.value = {
+        status: 'APPROVED', draftId: draft.id, name: draft.name,
+        effectiveFrom, effectiveTo, patternStartDate: draft.startDate,
+        repeatDays, rows: plain(draft.rows),
+        approvedBy: currentUser.value?.name || currentUser.value?.username || 'Admin',
+        approvedAt: new Date().toISOString()
+      };
+      try {
+        await persistScheduleDrafts(scheduleDrafts.value);
+        initSchedule();
+        scheduleDraftMessage.value = `อนุมัติ “${draft.name}” แล้ว · เริ่ม ${formatDisplayDate(effectiveFrom)} · ${effectiveTo ? `ถึง ${formatDisplayDate(effectiveTo)}` : 'ใช้ต่อเนื่องไม่มีกำหนด'}`;
+      } catch (error) {
+        approvedSchedulePlan.value = previousPlan;
+        scheduleDraftMessage.value = 'อนุมัติ Draft ไม่สำเร็จ กรุณาตรวจการเชื่อมต่อและลองอีกครั้ง';
+        console.error('approveScheduleDraftForOngoingUse', error);
+      }
+    }
+
+    async function stopApprovedSchedulePlan() {
+      if (!isAdmin.value || !approvedSchedulePlan.value || scheduleEditMode.value) return;
+      if (!confirm(`หยุดใช้ Draft “${approvedSchedulePlan.value.name || ''}” ตั้งแต่วันนี้เป็นต้นไปหรือไม่? วันที่ก่อนหน้านี้จะคงเดิม`)) return;
+      const previousPlan = approvedSchedulePlan.value;
+      const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
+      const stopThrough = fmtDate(yesterday);
+      approvedSchedulePlan.value = stopThrough < previousPlan.effectiveFrom
+        ? null
+        : { ...previousPlan, effectiveTo: stopThrough, stoppedAt: new Date().toISOString() };
+      try {
+        await persistScheduleDrafts(scheduleDrafts.value);
+        initSchedule();
+        scheduleDraftMessage.value = 'หยุดแผน Draft แล้ว · ตารางหลังวันที่หยุดจะกลับไปใช้แพตเทิร์น Master';
+      } catch (error) {
+        approvedSchedulePlan.value = previousPlan;
+        scheduleDraftMessage.value = 'หยุดใช้ Draft ไม่สำเร็จ กรุณาตรวจการเชื่อมต่อ';
+        console.error('stopApprovedSchedulePlan', error);
+      }
+    }
+
     async function prepareScheduleFromDraft(draft) {
       if (!isAdmin.value || !draft?.rows?.length) return;
       if (scheduleEditMode.value) { alert('กรุณาบันทึกหรือยกเลิกโหมดแก้ไขปัจจุบันก่อน'); return; }
       const effectiveDate = scheduleDraftEffectiveDate.value;
       const repeatDays = scheduleDraftRepeatDays(draft);
       if (!effectiveDate || (!repeatDays && (effectiveDate < draft.startDate || effectiveDate > draft.endDate))) {
-        alert('Draft นี้ใช้ได้เฉพาะวันที่ที่อยู่ในช่วงของไฟล์'); return;
+        alert('Draft นี้มีช่วงเปลี่ยนแพตเทิร์นหรือจำนวนคน จึงยังใช้วนข้ามช่วงวันที่ไม่ได้ กรุณาใช้ไฟล์แพตเทิร์น 28 วันที่จำนวนคนคงที่ หรือเลือกวันภายในช่วงไฟล์'); return;
       }
       const draftCodes = [...new Set(draft.rows.map(row => String(row.code || '').trim()).filter(code => code && code !== '-'))];
       if (!draftCodes.length) { alert('Draft นี้ไม่มีรหัสพนักงานสำหรับจับคู่'); return; }
@@ -5874,6 +5989,7 @@ createApp({
     const legacyScheduleRowsCache = ref({});
     let unsubRows = null;
     let unsubAdminRows = null;
+    let unsubApprovedSchedulePlan = null;
     let rowsCycleId = null;
 
     function cloudWriteError(e) {
@@ -5949,11 +6065,14 @@ createApp({
         const i = base.findIndex(r => Number(r.no) === Number(cr.no));
         if (i !== -1) base[i] = cr;
       });
+      if (cycle.id === currentCycle.value.id) syncRowsWithRoster(base);
+      else applyRosterHistoryToCycle(base, cycle);
+      // An approved recurring Draft is the baseline for its effective dates;
+      // sparse Admin edits remain the final, date-specific override.
+      applyApprovedRecurringDraft(base, cycle);
       // Admin edits are sparse date overrides over the ordinary schedule.
       // Never replace a full row or modify the normal Draft schedule document.
       applyAdminScheduleOverrides(base, adminRows, cycle);
-      if (cycle.id === currentCycle.value.id) syncRowsWithRoster(base);
-      else applyRosterHistoryToCycle(base, cycle);
       return base;
     }
 
@@ -6286,6 +6405,8 @@ createApp({
       initPositionSwaps();
       initWageConfig();
       initSchedule();
+      loadScheduleDrafts();
+      subscribeApprovedSchedulePlan();
       loadGddlBoundaryCycles();
       if (CLOUD_ENABLED) startCloudListeners();
       // อัปเดตเวลาทุกนาที เพื่อให้สถานะ "รอสแปร์ -> ขาด" เปลี่ยนเองเมื่อหมดกะ
@@ -6296,6 +6417,7 @@ createApp({
       document.removeEventListener('fullscreenchange', syncScheduleFullscreen);
       document.body.classList.remove('schedule-fullscreen-fallback');
       document.getElementById('app')?.classList.remove('schedule-fullscreen-fallback-active');
+      if (unsubApprovedSchedulePlan) { unsubApprovedSchedulePlan(); unsubApprovedSchedulePlan = null; }
     });
 
     watch([currentTab, adminEditStartDate, adminEditEndDate], () => {
@@ -6386,6 +6508,9 @@ createApp({
       scheduleDraftName,
       scheduleDraftImportName,
       scheduleDraftEffectiveDate,
+      scheduleDraftUseUntilDate,
+      scheduleDraftContinuous,
+      approvedSchedulePlan,
       scheduleDraftMessage,
       scheduleDraftStageSummary,
       expandedScheduleDraftId,
@@ -6397,6 +6522,8 @@ createApp({
       scheduleDraftShiftTotal,
       scheduleDraftRepeatDays,
       scheduleDraftCanPrepare,
+      approveScheduleDraftForOngoingUse,
+      stopApprovedSchedulePlan,
       prepareScheduleFromDraft,
       scheduleEditRollbackTarget,
       loadScheduleEditHistory,
