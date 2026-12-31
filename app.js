@@ -3886,7 +3886,11 @@ createApp({
       const plan = approvedSchedulePlan.value;
       const repeatDays = Number(plan?.repeatDays);
       if (!Array.isArray(rows) || !cycle || plan?.status !== 'APPROVED' || !Array.isArray(plan.rows) || ![0, 28].includes(repeatDays)) return rows;
-      const patternRows = new Map(plan.rows.map(row => [String(row.code || '').trim(), row]).filter(([code]) => code && code !== '-'));
+      const hasEmployeeCode = value => {
+        const code = String(value || '').trim();
+        return !!code && !/^[-–—]+$/.test(code);
+      };
+      const patternRows = new Map(plan.rows.map(row => [String(row.code || '').trim(), row]).filter(([code]) => hasEmployeeCode(code)));
       const patternRowsByNo = new Map(plan.rows.map(row => [Number(row.no), row]).filter(([no]) => Number.isFinite(no)));
       if (!patternRows.size && !patternRowsByNo.size) return rows;
       const cycleDays = getCycleDays(cycle);
@@ -3898,7 +3902,8 @@ createApp({
           const date = cycleDays[index].dateString;
           if (date < plan.effectiveFrom || (plan.effectiveTo && date > plan.effectiveTo)) continue;
           const person = rowOnDate(target, date);
-          const code = String(person?.code || target.code || '').trim();
+          const rawCode = String(person?.code || target.code || '').trim();
+          const code = hasEmployeeCode(rawCode) ? rawCode : '';
           let patternRow = patternRows.get(code);
           if (!patternRow && !code) {
             const byNo = patternRowsByNo.get(Number(target.no));
