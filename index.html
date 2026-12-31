@@ -452,7 +452,7 @@
                   <!-- Sticky Column 1: No. -->
                   <td class="py-1 px-2 text-center text-slate-500 font-medium sticky-col-1 transition"
                       :class="selectedGuardId === (guard.key || guard.id) ? '!bg-amber-200 !text-amber-950 font-black' : 'bg-white group-hover:bg-amber-50'">
-                    {{ guard.no }}
+                    {{ guard.displayNo ?? guard.no }}
                   </td>
                   
                   <!-- Sticky Column 2: Position -->
@@ -1727,7 +1727,7 @@
             <span class="font-semibold text-slate-700">เลือกรหัส/ชื่อ:</span>
             <select v-model="selectedGuardNo" class="w-full sm:w-auto min-w-0 max-w-full truncate bg-slate-50 border border-slate-300 rounded-lg p-1.5 font-semibold text-slate-800 focus:ring-2 focus:ring-amber-500">
               <option v-for="g in schedulePersons" :key="g.key || g.no" :value="g.key || g.no">
-                No.{{ g.no }} - {{ g.name }} ({{ g.position }})
+                No.{{ g.displayNo ?? g.no }} - {{ g.name }} ({{ g.position }})
               </option>
             </select>
           </div>

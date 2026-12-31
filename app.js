@@ -1357,6 +1357,7 @@ createApp({
     const scheduleDraftUseUntilDate = ref('');
     const scheduleDraftContinuous = ref(true);
     const approvedSchedulePlan = ref(null);
+    const approvedSchedulePlanHistory = ref([]);
     const scheduleDraftFile = ref(null);
     const scheduleDraftMessage = ref('');
     const scheduleDraftStageSummary = ref('');
@@ -3706,9 +3707,13 @@ createApp({
           const data = snap.exists ? snap.data() : {};
           drafts = data?.drafts;
           approvedSchedulePlan.value = data?.approvedPlan || null;
+          approvedSchedulePlanHistory.value = Array.isArray(data?.approvedPlans)
+            ? data.approvedPlans.filter(plan => plan && (!approvedSchedulePlan.value || plan.draftId !== approvedSchedulePlan.value.draftId || plan.effectiveFrom !== approvedSchedulePlan.value.effectiveFrom))
+            : [];
         } else {
           drafts = safeParse('sws_schedule_drafts', []);
           approvedSchedulePlan.value = safeParse('sws_approved_schedule_plan', null);
+          approvedSchedulePlanHistory.value = safeParse('sws_approved_schedule_plan_history', []);
         }
         scheduleDrafts.value = Array.isArray(drafts) ? drafts : [];
         scheduleDraftsReady.value = true;
@@ -3726,13 +3731,28 @@ createApp({
         await fbDb.collection('settings').doc('schedule_drafts').set({
           drafts: plain(normalized), updatedAt: new Date().toISOString(),
           updatedBy: currentUser.value?.name || currentUser.value?.username || 'Admin',
-          approvedPlan: plain(approvedSchedulePlan.value)
+          approvedPlan: plain(approvedSchedulePlan.value),
+          approvedPlans: plain([...approvedSchedulePlanHistory.value, ...(approvedSchedulePlan.value ? [approvedSchedulePlan.value] : [])])
         });
       } else {
         localStorage.setItem('sws_schedule_drafts', JSON.stringify(normalized));
         localStorage.setItem('sws_approved_schedule_plan', JSON.stringify(approvedSchedulePlan.value));
+        localStorage.setItem('sws_approved_schedule_plan_history', JSON.stringify(approvedSchedulePlanHistory.value));
       }
       scheduleDrafts.value = normalized;
+    }
+
+    function installApprovedSchedulePlan(nextPlan) {
+      const allPlans = [...approvedSchedulePlanHistory.value, ...(approvedSchedulePlan.value ? [approvedSchedulePlan.value] : [])]
+        .filter(plan => plan && (plan.draftId !== nextPlan.draftId || plan.effectiveFrom !== nextPlan.effectiveFrom));
+      const [year, month, day] = String(nextPlan.effectiveFrom).split('-').map(Number);
+      const dayBeforeStart = fmtDate(new Date(year, month - 1, day - 1));
+      approvedSchedulePlanHistory.value = allPlans
+        .map(plan => plan.effectiveFrom < nextPlan.effectiveFrom && (!plan.effectiveTo || plan.effectiveTo >= nextPlan.effectiveFrom)
+          ? { ...plan, effectiveTo: dayBeforeStart }
+          : plan)
+        .filter(plan => !plan.effectiveTo || plan.effectiveTo >= plan.effectiveFrom);
+      approvedSchedulePlan.value = nextPlan;
     }
 
     async function saveCurrentScheduleAsDraft() {
@@ -3883,8 +3903,14 @@ createApp({
       return repeatDays;
     }
 
+    function scheduleDraftEffectiveFrom(draft) {
+      const requestedDate = scheduleDraftEffectiveDate.value;
+      const repeatDays = scheduleDraftRepeatDays(draft);
+      return repeatDays && draft?.startDate && requestedDate < draft.startDate ? draft.startDate : requestedDate;
+    }
+
     function scheduleDraftCanPrepare(draft) {
-      const date = scheduleDraftEffectiveDate.value;
+      const date = scheduleDraftEffectiveFrom(draft);
       if (!date || !draft) return false;
       return scheduleDraftRepeatDays(draft) > 0 || (date >= draft.startDate && date <= draft.endDate);
     }
@@ -3899,21 +3925,24 @@ createApp({
     }
 
     function applyApprovedRecurringDraft(rows, cycle) {
-      const plan = approvedSchedulePlan.value;
-      const repeatDays = Number(plan?.repeatDays);
-      if (!Array.isArray(rows) || !cycle || plan?.status !== 'APPROVED' || !Array.isArray(plan.rows) || ![0, 28].includes(repeatDays)) return rows;
+      const plans = [...approvedSchedulePlanHistory.value, ...(approvedSchedulePlan.value ? [approvedSchedulePlan.value] : [])]
+        .filter(plan => plan?.status === 'APPROVED' && Array.isArray(plan.rows) && [0, 28].includes(Number(plan.repeatDays)));
+      if (!Array.isArray(rows) || !cycle || !plans.length) return rows;
       const hasEmployeeCode = value => {
         const code = String(value || '').trim();
         return !!code && !/^[-–—]+$/.test(code);
       };
-      const patternRows = new Map(plan.rows.map(row => [String(row.code || '').trim(), row]).filter(([code]) => hasEmployeeCode(code)));
-      const patternRowsByNo = new Map(plan.rows.map(row => [Number(row.no), row]).filter(([no]) => Number.isFinite(no)));
-      if (!patternRows.size && !patternRowsByNo.size) return rows;
       const cycleDays = getCycleDays(cycle);
       const positionKey = value => String(value || '').trim()
         .replace(/\s*\([^)]*\)/g, '')
         .replace(/\s+/g, ' ')
         .toLowerCase();
+      for (const plan of plans) {
+      const repeatDays = Number(plan.repeatDays);
+      const matchedTargets = new Set();
+      const patternRows = new Map(plan.rows.map(row => [String(row.code || '').trim(), row]).filter(([code]) => hasEmployeeCode(code)));
+      const patternRowsByNo = new Map(plan.rows.map(row => [Number(row.no), row]).filter(([no]) => Number.isFinite(no)));
+      if (!patternRows.size && !patternRowsByNo.size) continue;
       const matchVacantPatternRow = (target, date) => {
         const person = rowOnDate(target, date);
         const targetPosition = positionKey(person?.position || target.position);
@@ -3977,22 +4006,38 @@ createApp({
           const isReliefPool = !!target.isReliefPool || /spare\s*relief\s*pool/i.test(String(target.position || ''));
           if (!patternRow && (!code || isReliefPool)) patternRow = matchVacantPatternRow(target, date);
           if (!patternRow) continue;
+          matchedTargets.add(target);
           const shift = String(scheduleDraftShiftForDate(patternRow, date, { startDate: plan.patternStartDate }, repeatDays) || '').toUpperCase();
           if (['D', 'N', 'H', 'PH', 'L'].includes(shift)) {
             target.shifts[index] = shift;
-          } else if (repeatDays === 0 && date >= plan.effectiveFrom && (!plan.effectiveTo || date <= plan.effectiveTo)) {
-            // A blank cell in a date-range transition Draft is an explicit
-            // removal of the old shift for that person/slot on that date.
-            // Do not leave the previous Master shift behind.
+          } else {
+            // Empty cells are explicit no-duty days in both transition and
+            // recurring Drafts. Clear the old Master shift after a row has
+            // been matched, instead of leaving a stale shift behind.
             target.shifts[index] = '';
           }
         }
+      }
+      // A recurring Draft defines the active set of vacant slots. Once a
+      // complete payroll cycle starts on/after its effective date, omit
+      // unmatched code-less slots that the Draft removed. Keep named people
+      // and the stable relief-pool row intact.
+      if (repeatDays === 28 && cycleDays[0]?.dateString >= plan.effectiveFrom) {
+        rows = rows.filter(target => {
+          if (matchedTargets.has(target) || /fire\s*man|spare\s*relief\s*pool/i.test(String(target.position || '')) || target.isReliefPool) return true;
+          const person = rowOnDate(target, cycleDays[0].dateString);
+          const code = person?.code || target.code;
+          return hasEmployeeCode(code);
+        });
+      }
       }
       return rows;
     }
 
     function approvedDraftHeadcount(date, shiftType) {
-      const plan = approvedSchedulePlan.value;
+      const plan = [...approvedSchedulePlanHistory.value, ...(approvedSchedulePlan.value ? [approvedSchedulePlan.value] : [])]
+        .filter(item => item?.status === 'APPROVED' && item.effectiveFrom <= date && (!item.effectiveTo || date <= item.effectiveTo))
+        .sort((a, b) => String(b.effectiveFrom).localeCompare(String(a.effectiveFrom)))[0];
       const repeatDays = Number(plan?.repeatDays);
       if (plan?.status !== 'APPROVED' || !Array.isArray(plan.rows) || ![0, 28].includes(repeatDays) || !date || date < plan.effectiveFrom || (plan.effectiveTo && date > plan.effectiveTo)) return null;
       let sourceDate = date;
@@ -4021,7 +4066,8 @@ createApp({
     async function approveScheduleDraftForDateRange(draft) {
       if (!isAdmin.value || !draft?.rows?.length || scheduleEditMode.value) return;
       if (scheduleDraftRepeatDays(draft) > 0) { alert('Draft นี้เป็นแพตเทิร์น 28 วัน กรุณาใช้ปุ่มอนุมัติใช้ทุกรอบ'); return; }
-      const effectiveFrom = scheduleDraftEffectiveDate.value;
+      const effectiveFrom = scheduleDraftEffectiveFrom(draft);
+      scheduleDraftEffectiveDate.value = effectiveFrom;
       const requestedEnd = !scheduleDraftContinuous.value && scheduleDraftUseUntilDate.value ? scheduleDraftUseUntilDate.value : draft.endDate;
       const effectiveTo = requestedEnd > draft.endDate ? draft.endDate : requestedEnd;
       if (!effectiveFrom || effectiveFrom < draft.startDate || effectiveFrom > effectiveTo) {
@@ -4030,19 +4076,21 @@ createApp({
       const confirmed = confirm(`อนุมัติ “${draft.name}” ให้มีผลเฉพาะ ${formatDisplayDate(effectiveFrom)} ถึง ${formatDisplayDate(effectiveTo)} หรือไม่?\n\nระบบจะใช้กะและยอดจำนวนคนตามวันที่ในไฟล์กับทุกหน้าที่แสดงตารางเวร โดย Fireman ยังคงใช้สูตรหมุนวันหยุดจาก Master`);
       if (!confirmed) return;
       const previousPlan = approvedSchedulePlan.value;
-      approvedSchedulePlan.value = {
+      const previousHistory = approvedSchedulePlanHistory.value;
+      installApprovedSchedulePlan({
         status: 'APPROVED', draftId: draft.id, name: draft.name,
         effectiveFrom, effectiveTo, patternStartDate: draft.startDate,
         repeatDays: 0, rows: plain(draft.rows),
         approvedBy: currentUser.value?.name || currentUser.value?.username || 'Admin',
         approvedAt: new Date().toISOString()
-      };
+      });
       try {
         await persistScheduleDrafts(scheduleDrafts.value);
         initSchedule();
         scheduleDraftMessage.value = `อนุมัติ “${draft.name}” แล้ว · ใช้ตามวันที่ ${formatDisplayDate(effectiveFrom)} ถึง ${formatDisplayDate(effectiveTo)} · ตารางและยอดตามสัญญาจะอ่านจาก Draft`;
       } catch (error) {
         approvedSchedulePlan.value = previousPlan;
+        approvedSchedulePlanHistory.value = previousHistory;
         scheduleDraftMessage.value = 'อนุมัติ Draft ช่วงวันที่ไม่สำเร็จ กรุณาตรวจการเชื่อมต่อ';
         console.error('approveScheduleDraftForDateRange', error);
       }
@@ -4135,7 +4183,8 @@ createApp({
         alert('Draft นี้ยังอนุมัติใช้ต่อเนื่องไม่ได้ ต้องเป็นแพตเทิร์น 28 วันต่อเนื่องและยอดกะ D/N ของแต่ละวันในสัปดาห์ต้องคงที่');
         return;
       }
-      const effectiveFrom = scheduleDraftEffectiveDate.value;
+      const effectiveFrom = scheduleDraftEffectiveFrom(draft);
+      scheduleDraftEffectiveDate.value = effectiveFrom;
       const effectiveTo = scheduleDraftContinuous.value ? '' : scheduleDraftUseUntilDate.value;
       if (!effectiveFrom || (!scheduleDraftContinuous.value && (!effectiveTo || effectiveTo < effectiveFrom))) {
         alert('กรุณากำหนดวันเริ่มใช้ และวันสิ้นสุดที่ไม่ก่อนวันเริ่ม');
@@ -4150,19 +4199,21 @@ createApp({
       const confirmed = confirm(`อนุมัติ “${draft.name}” เป็นตารางแม่แบบ ${scheduleDraftContinuous.value ? 'แบบใช้ต่อเนื่องไม่กำหนดวันสิ้นสุด' : `ตั้งแต่ ${formatDisplayDate(effectiveFrom)} ถึง ${formatDisplayDate(effectiveTo)}`}?\n\nระบบจะใช้แพตเทิร์น 28 วันนี้กับทุกรอบที่อยู่ในช่วงดังกล่าวโดยอัตโนมัติ ไม่ต้องยืนยันซ้ำรายเดือน`);
       if (!confirmed) return;
       const previousPlan = approvedSchedulePlan.value;
-      approvedSchedulePlan.value = {
+      const previousHistory = approvedSchedulePlanHistory.value;
+      installApprovedSchedulePlan({
         status: 'APPROVED', draftId: draft.id, name: draft.name,
         effectiveFrom, effectiveTo, patternStartDate: draft.startDate,
         repeatDays, rows: plain(draft.rows),
         approvedBy: currentUser.value?.name || currentUser.value?.username || 'Admin',
         approvedAt: new Date().toISOString()
-      };
+      });
       try {
         await persistScheduleDrafts(scheduleDrafts.value);
         initSchedule();
         scheduleDraftMessage.value = `อนุมัติ “${draft.name}” แล้ว · เริ่ม ${formatDisplayDate(effectiveFrom)} · ${effectiveTo ? `ถึง ${formatDisplayDate(effectiveTo)}` : 'ใช้ต่อเนื่องไม่มีกำหนด'}`;
       } catch (error) {
         approvedSchedulePlan.value = previousPlan;
+        approvedSchedulePlanHistory.value = previousHistory;
         scheduleDraftMessage.value = 'อนุมัติ Draft ไม่สำเร็จ กรุณาตรวจการเชื่อมต่อและลองอีกครั้ง';
         console.error('approveScheduleDraftForOngoingUse', error);
       }
@@ -4191,7 +4242,8 @@ createApp({
     async function prepareScheduleFromDraft(draft) {
       if (!isAdmin.value || !draft?.rows?.length) return;
       if (scheduleEditMode.value) { alert('กรุณาบันทึกหรือยกเลิกโหมดแก้ไขปัจจุบันก่อน'); return; }
-      const effectiveDate = scheduleDraftEffectiveDate.value;
+      const effectiveDate = scheduleDraftEffectiveFrom(draft);
+      scheduleDraftEffectiveDate.value = effectiveDate;
       const repeatDays = scheduleDraftRepeatDays(draft);
       if (!effectiveDate || (!repeatDays && (effectiveDate < draft.startDate || effectiveDate > draft.endDate))) {
         alert('Draft นี้มีช่วงเปลี่ยนแพตเทิร์นหรือจำนวนคน จึงยังใช้วนข้ามช่วงวันที่ไม่ได้ กรุณาใช้ไฟล์แพตเทิร์น 28 วันที่จำนวนคนคงที่ หรือเลือกวันภายในช่วงไฟล์'); return;
@@ -4227,23 +4279,35 @@ createApp({
       for (const draftRow of draft.rows) {
         const code = String(draftRow.code || '').trim();
         if (Number(draftRow.no) === 40 || /fire\s*man/i.test(String(draftRow.position || ''))) continue;
+        const isPoolDraftRow = /spare\s*relief\s*pool/i.test(String(draftRow.position || ''));
+        const isCodeLessDraftRow = !hasEmployeeCode(code);
+        const hasAnyScheduledShift = (draftRow.shifts || []).some(item => ['D','N','H','PH','L'].includes(String(item.shift || '').trim().toUpperCase()));
+        if (isCodeLessDraftRow && !hasAnyScheduledShift && !isPoolDraftRow) continue;
         const draftPosition = String(draftRow.position || '').trim().replace(/\s+/g, ' ').toLowerCase();
         if ((!code || code === '-') && !draftPosition) continue;
         for (const date of datesToApply) {
-          const shift = String(scheduleDraftShiftForDate(draftRow, date, draft, repeatDays) || '').trim().toUpperCase();
+          let shift = String(scheduleDraftShiftForDate(draftRow, date, draft, repeatDays) || '').trim().toUpperCase();
+          if (shift === '-') shift = '';
           const label = code && code !== '-' ? code : `${draftRow.position || 'ตำแหน่งว่าง'} No.${draftRow.no}`;
-          if (!['D','N','H','PH','L'].includes(shift)) { unmatched.push(`${label} · ${formatDisplayDate(date)} (ไม่มีวันต้นแบบ)`); continue; }
+          if (!['D','N','H','PH','L'].includes(shift) && !(isCodeLessDraftRow && !shift)) { unmatched.push(`${label} · ${formatDisplayDate(date)} (ไม่มีวันต้นแบบ)`); continue; }
           const cycleId = cycleIdForDate(parseDate(date));
           const rows = adminEditDraftRows.value[cycleId] || [];
           const matches = rows.filter(row => {
             const person = rowOnDate(row, date);
-            if (!person || Number(row.no) === 40 || /spare\s*relief\s*pool/i.test(String(person.position || row.position || ''))) return false;
+            if (!person) return false;
             const targetCode = String(person.code || row.code || '').trim();
+            const isPoolTarget = !!row.isReliefPool || !!person.isReliefPool || /spare\s*relief\s*pool/i.test(String(person.position || row.position || '')) || /^SPARE-RELIEF$/i.test(targetCode);
+            if (isPoolDraftRow) return isPoolTarget;
+            if (Number(row.no) === 40 || isPoolTarget) return false;
             if (code && code !== '-') return !person.isSpare && !row.isSpare && targetCode === code;
             const targetPosition = String(person.position || row.position || '').trim().replace(/\s+/g, ' ').toLowerCase();
             return !hasEmployeeCode(targetCode) && Number(row.no) === Number(draftRow.no) && targetPosition === draftPosition;
           });
-          if ((!code || code === '-') && matches.length === 0) {
+          if (isPoolDraftRow && matches.length !== 1) {
+            (matches.length ? conflicts : unmatched).push(`${label} · ${formatDisplayDate(date)}`);
+            continue;
+          }
+          if (isCodeLessDraftRow && !isPoolDraftRow && matches.length === 0) {
             // Vacant rows can move in a Draft. Match by position only when
             // there is one unambiguous live vacancy of that position.
             const samePositionVacancies = rows.filter(row => {
@@ -6096,7 +6160,7 @@ createApp({
     }
 
     // บุคคลทั้งหมดในตารางรอบนี้ (ตำแหน่งที่มีหลายคนในรอบจะแยกเป็นรายบุคคล)
-    const schedulePersons = computed(() => scheduleData.value.flatMap(personRowsOf));
+    const schedulePersons = computed(() => scheduleData.value.flatMap(personRowsOf).map((person, index) => ({ ...person, displayNo: index + 1 })));
 
     const scheduleGddlStats = computed(() => new Map(
       schedulePersons.value.filter(g => !g.isSpare && !g.isReliefPool).map(g => [g.key || String(g.no), weeklyHoursStats(g)])
