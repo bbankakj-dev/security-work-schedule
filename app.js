@@ -3951,13 +3951,15 @@ createApp({
         if (direct && !hasEmployeeCode(direct.code)
           && positionKey(direct.position) === targetPosition) return direct;
 
-        // Drafts may reorder code-less vacancy rows. If there is exactly one
-        // vacancy pattern for this position, use it even when its display No.
-        // differs from the live table. Keep ambiguous positions on the
-        // historical shift-signature path below.
-        const samePositionPatterns = plan.rows.filter(row => !hasEmployeeCode(row.code)
-          && positionKey(row.position) === targetPosition);
-        if (samePositionPatterns.length === 1) return samePositionPatterns[0];
+        // The relief pool is a unique semantic row; its display No. may shift
+        // after a vacancy is removed. Other vacant positions must never reuse
+        // a single same-position Draft row across multiple live rows.
+        const isReliefTarget = !!target.isReliefPool || /spare\s*relief\s*pool/i.test(String(person?.position || target.position || ''));
+        if (isReliefTarget) {
+          const poolPatterns = plan.rows.filter(row => /spare\s*relief\s*pool/i.test(String(row.position || ''))
+            || /^SPARE-RELIEF$/i.test(String(row.code || '').trim()));
+          if (poolPatterns.length === 1) return poolPatterns[0];
+        }
 
         // When a vacancy/reduced slot was moved to another display No. in the
         // Draft, match it by its unchanged pre-transition shift signature.
