@@ -3908,7 +3908,14 @@ createApp({
           }
           if (!patternRow) continue;
           const shift = String(scheduleDraftShiftForDate(patternRow, date, { startDate: plan.patternStartDate }, repeatDays) || '').toUpperCase();
-          if (['D', 'N', 'H', 'PH', 'L'].includes(shift)) target.shifts[index] = shift;
+          if (['D', 'N', 'H', 'PH', 'L'].includes(shift)) {
+            target.shifts[index] = shift;
+          } else if (repeatDays === 0 && date >= plan.effectiveFrom && (!plan.effectiveTo || date <= plan.effectiveTo)) {
+            // A blank cell in a date-range transition Draft is an explicit
+            // removal of the old shift for that person/slot on that date.
+            // Do not leave the previous Master shift behind.
+            target.shifts[index] = '';
+          }
         }
       }
       return rows;
