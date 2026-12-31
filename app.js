@@ -3084,31 +3084,47 @@ createApp({
       N: { supervisor: ['N01'], asstSup: ['N02'], cctv: ['N14'], driver: ['N03'], guard: ['N04', 'N05', 'N06', 'N07', 'N08', 'N09'] }
     };
 
-    // กำหนดตำแหน่งที่ Fix ต่อวัน (จ-ศ: D=19, เสาร์: D=17, อาทิตย์: D=16, กะดึก N=10 ทุกวัน)
+    // กำหนดตำแหน่งฐานก่อน Draft อนุมัติ (จ-ศ: D=19, เสาร์: D=17, อาทิตย์: D=16, กะดึก N=10)
     function getFixedSlotGroups(date, shiftType) {
       const dow = date.getDay(); // 0=อา, 1..5=จ-ศ, 6=ส
+      let groups;
       if (shiftType === 'N') {
-        return [
+        groups = [
           { key: 'supervisor', label: 'Supervisor', count: 1, match: r => r.no >= 7 && r.no <= 9 },
           { key: 'asstSup', label: 'Ass. Supervisor', count: 1, match: r => r.no >= 10 && r.no <= 12 },
           { key: 'cctv', label: 'CCTV', count: 1, match: r => r.no >= 13 && r.no <= 15 },
           { key: 'driver', label: 'Emergency Driver', count: 1, match: r => r.no >= 16 && r.no <= 18 },
           { key: 'guard', label: 'Guard', count: 6, match: r => r.no >= 21 && r.no <= 37 }
         ];
+      } else {
+        groups = [
+          { key: 'siteManager', label: 'Site manager', count: dow === 0 ? 0 : 1, match: r => r.no === 1 },
+          { key: 'fireman', label: 'Security Fire Man', count: 3, match: r => r.no >= 2 && r.no <= 5 },
+          { key: 'seniorSup', label: 'Senior Supervisor', count: 1, match: r => r.no === 6 },
+          { key: 'supervisor', label: 'Supervisor', count: 1, match: r => r.no >= 7 && r.no <= 9 },
+          { key: 'asstSup', label: 'Ass. Supervisor', count: 1, match: r => r.no >= 10 && r.no <= 12 },
+          { key: 'cctv', label: 'CCTV', count: 1, match: r => r.no >= 13 && r.no <= 15 },
+          { key: 'driver', label: 'Emergency Driver', count: 1, match: r => r.no >= 16 && r.no <= 18 },
+          { key: 'admin1', label: 'Admin Day - Gate 1', count: 1, match: r => r.no === 19 },
+          { key: 'admin2', label: 'Admin Day - Gate 2', count: 1, match: r => r.no === 20 },
+          { key: 'guard', label: 'Guard', count: 6, match: r => r.no >= 21 && r.no <= 37 },
+          { key: 'reception', label: 'Reception Staff', count: (dow >= 1 && dow <= 5) ? 2 : 0, match: r => r.no === 38 || r.no === 39 }
+        ];
       }
-      return [
-        { key: 'siteManager', label: 'Site manager', count: dow === 0 ? 0 : 1, match: r => r.no === 1 },
-        { key: 'fireman', label: 'Security Fire Man', count: 3, match: r => r.no >= 2 && r.no <= 5 },
-        { key: 'seniorSup', label: 'Senior Supervisor', count: 1, match: r => r.no === 6 },
-        { key: 'supervisor', label: 'Supervisor', count: 1, match: r => r.no >= 7 && r.no <= 9 },
-        { key: 'asstSup', label: 'Ass. Supervisor', count: 1, match: r => r.no >= 10 && r.no <= 12 },
-        { key: 'cctv', label: 'CCTV', count: 1, match: r => r.no >= 13 && r.no <= 15 },
-        { key: 'driver', label: 'Emergency Driver', count: 1, match: r => r.no >= 16 && r.no <= 18 },
-        { key: 'admin1', label: 'Admin Day - Gate 1', count: 1, match: r => r.no === 19 },
-        { key: 'admin2', label: 'Admin Day - Gate 2', count: 1, match: r => r.no === 20 },
-        { key: 'guard', label: 'Guard', count: 6, match: r => r.no >= 21 && r.no <= 37 },
-        { key: 'reception', label: 'Reception Staff', count: (dow >= 1 && dow <= 5) ? 2 : 0, match: r => r.no === 38 || r.no === 39 }
-      ];
+      // An approved Draft may change the contracted daily headcount. Reduce or
+      // expand the Guard group accordingly so spare, sign-sheet, billing and
+      // dailywork slots all use the same effective target. The removed D Guard
+      // is the final Guard daywork code (D18); Night Guard remains unchanged.
+      const planned = approvedDraftHeadcount(fmtDate(date), shiftType);
+      if (planned !== null) {
+        const base = groups.reduce((sum, group) => sum + group.count, 0);
+        const difference = base - planned;
+        const guardGroup = groups.find(group => group.key === 'guard');
+        const codeCapacity = (DAILYWORK_CODES[shiftType]?.guard || []).length;
+        if (guardGroup && difference > 0) guardGroup.count = Math.max(0, guardGroup.count - difference);
+        else if (guardGroup && difference < 0) guardGroup.count = Math.min(codeCapacity, guardGroup.count - difference);
+      }
+      return groups;
     }
 
     // สร้างบอร์ดตำแหน่งคงที่ของ 1 วัน/กะ: จับคู่คนประจำ, สลับจุด, และสแปร์ ลงในช่องที่ Fix ไว้
@@ -3903,7 +3919,7 @@ createApp({
         const targetPosition = positionKey(person?.position || target.position);
         if (!targetPosition) return null;
         const direct = patternRowsByNo.get(Number(target.no));
-        if (direct && Number(direct.no) !== 40 && !hasEmployeeCode(direct.code)
+        if (direct && !hasEmployeeCode(direct.code)
           && positionKey(direct.position) === targetPosition) return direct;
 
         // When a vacancy/reduced slot was moved to another display No. in the
@@ -3912,7 +3928,7 @@ createApp({
         // shifts after effectiveFrom are the change to apply, not identity.
         const priorDays = cycleDays.map((day, index) => ({ day, index }))
           .filter(({ day }) => day.dateString >= plan.patternStartDate && day.dateString < plan.effectiveFrom);
-        const candidates = plan.rows.filter(row => Number(row.no) !== 40 && !hasEmployeeCode(row.code)
+        const candidates = plan.rows.filter(row => !hasEmployeeCode(row.code)
           && positionKey(row.position) === targetPosition);
         const scored = candidates.map(row => {
           let compared = 0;
@@ -3932,9 +3948,12 @@ createApp({
         return best.length === 1 ? best[0].row : null;
       };
       for (const target of rows) {
-        // A vacant contracted position may also be tagged isSpare for display;
-        // only the dedicated No.40 relief-pool row is excluded here.
-        if (Number(target.no) === 40 || /spare\s*relief\s*pool/i.test(String(target.position || '')) || /fire\s*man/i.test(String(target.position || ''))) continue;
+        // Fireman rest rotation is owned by the Master engine. The relief-pool
+        // row, however, follows its explicit Draft pattern while remaining
+        // excluded from contractual headcount below.
+        if (/spare\s*relief\s*pool/i.test(String(target.position || ''))) {
+          // Keep matching by the stable relief-pool code / No.40 row.
+        } else if (/fire\s*man/i.test(String(target.position || ''))) continue;
         for (let index = 0; index < cycleDays.length; index++) {
           const date = cycleDays[index].dateString;
           if (date < plan.effectiveFrom || (plan.effectiveTo && date > plan.effectiveTo)) continue;
@@ -3970,8 +3989,17 @@ createApp({
         sourceDate = fmtDate(new Date(sy, sm - 1, sd + ((offset % repeatDays + repeatDays) % repeatDays)));
       }
       return plan.rows.reduce((total, row) => {
-        if (Number(row.no) === 40 || /spare\s*relief\s*pool/i.test(String(row.position || ''))) return total;
-        const shift = String((row.shifts || []).find(item => item.date === sourceDate)?.shift || '').toUpperCase();
+        // No.40 is a planned relief-pool duty. Count its scheduled D/N as
+        // planned coverage; actual coverage is still credited only when a
+        // spare arrival is recorded by getDailyActual().
+        const firemanMatch = String(row.position || '').match(/fire\s*man\s*([1-4])?/i);
+        let shift;
+        if (firemanMatch) {
+          const firemanIndex = firemanMatch[1] ? Number(firemanMatch[1]) : Number(row.no) - 1;
+          shift = String(getPatternShift(firemanIndex, parseDate(date)) || '').toUpperCase();
+        } else {
+          shift = String((row.shifts || []).find(item => item.date === sourceDate)?.shift || '').toUpperCase();
+        }
         return total + (shiftType === 'D' ? (shift === 'D' || shift === 'PH' ? 1 : 0) : (shift === 'N' ? 1 : 0));
       }, 0);
     }
@@ -4006,6 +4034,86 @@ createApp({
       }
     }
 
+    function scheduleDraftGddlViolations(draft, effectiveFrom) {
+      if (!scheduleRowsReady.value) return [{ name: 'ตารางรอบก่อนหน้า', reason: 'ยังโหลดตารางปัจจุบันไม่ครบ จึงตรวจความต่อเนื่องก่อนวันเริ่มไม่ได้' }];
+      const cycle = currentCycle.value;
+      const cycleDays = getCycleDays(cycle);
+      const cycleIndex = new Map(cycleDays.map((day, index) => [day.dateString, index]));
+      const start = parseDate(effectiveFrom);
+      const monday = new Date(start);
+      monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+      const startDate = fmtDate(monday);
+      const violations = [];
+      const seenCodes = new Set();
+      const draftRows = (draft.rows || []).filter(row => {
+        const code = String(row.code || '').trim();
+        if (!code || /^[-–—]+$/.test(code) || Number(row.no) === 40
+          || /spare\s*relief\s*pool|fire\s*man/i.test(String(row.position || ''))
+          || seenCodes.has(code)) return false;
+        seenCodes.add(code);
+        return true;
+      });
+      // Fireman shifts are intentionally supplied by the Master rotation,
+      // so validate that generated rotation rather than the CSV cells.
+      const masterFiremen = scheduleData.value.filter(row => Number(row.no) >= 2 && Number(row.no) <= 5
+        && /fire\s*man/i.test(String(row.position || '')) && String(row.code || '').trim())
+        .map(row => ({ ...row, masterFireman: true }));
+      masterFiremen.forEach(row => {
+        const code = String(row.code || '').trim();
+        if (!seenCodes.has(code)) { seenCodes.add(code); draftRows.push(row); }
+      });
+      for (const draftRow of draftRows) {
+        const code = String(draftRow.code || '').trim();
+        const workedDates = [];
+        const weekStats = new Map();
+        let missingPriorDate = false;
+        for (let dayOffset = 0; dayOffset < 56; dayOffset++) {
+          const date = new Date(monday);
+          date.setDate(date.getDate() + dayOffset);
+          const dateString = fmtDate(date);
+          let shift = '';
+          if (dateString < effectiveFrom) {
+            const index = cycleIndex.get(dateString);
+            const priorRow = index === undefined ? null : scheduleData.value.find(row => {
+              const person = rowOnDate(row, dateString);
+              return !person?.isSpare && String(person?.code || '').trim() === code;
+            });
+            if (index === undefined || !priorRow) missingPriorDate = true;
+            else shift = String(priorRow.shifts?.[index] || '').toUpperCase();
+          } else {
+            shift = String(draftRow.masterFireman
+              ? getPatternShift(Number(draftRow.no) - 1, date)
+              : scheduleDraftShiftForDate(draftRow, dateString, { startDate: draft.startDate }, 28) || '').toUpperCase();
+          }
+          const hours = gddlShiftHours(draftRow.position, shift);
+          const weekStart = new Date(date);
+          weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7));
+          const key = fmtDate(weekStart);
+          const stats = weekStats.get(key) || { days: 0, hours: 0 };
+          if (hours > 0) { stats.days++; stats.hours += hours; workedDates.push(dateString); }
+          weekStats.set(key, stats);
+        }
+        if (missingPriorDate) {
+          violations.push({ name: draftRow.name || code, reason: 'ไม่พบตารางเดิมครบช่วงก่อนวันเริ่ม จึงยืนยันความต่อเนื่อง GDDL ไม่ได้' });
+          continue;
+        }
+        const overWeeks = [...weekStats.entries()].filter(([, stats]) => stats.days > GDDL_MAX_WEEK_DAYS || stats.hours > GDDL_MAX_WEEK_HOURS);
+        let run = 0, maxRun = 0, previous = null;
+        for (const dateString of workedDates) {
+          const date = parseDate(dateString);
+          run = previous && date.getTime() - previous.getTime() === 86400000 ? run + 1 : 1;
+          maxRun = Math.max(maxRun, run);
+          previous = date;
+        }
+        if (overWeeks.length || maxRun >= 7) {
+          const details = overWeeks.map(([week, stats]) => `${formatDisplayDate(week)}: ${stats.days} วัน/${stats.hours} ชม.`);
+          if (maxRun >= 7) details.push(`ทำงานต่อเนื่อง ${maxRun} วัน`);
+          violations.push({ name: draftRow.name || code, reason: details.join(' · ') });
+        }
+      }
+      return violations;
+    }
+
     async function approveScheduleDraftForOngoingUse(draft) {
       if (!isAdmin.value || !draft?.rows?.length || scheduleEditMode.value) return;
       const repeatDays = scheduleDraftRepeatDays(draft);
@@ -4017,6 +4125,12 @@ createApp({
       const effectiveTo = scheduleDraftContinuous.value ? '' : scheduleDraftUseUntilDate.value;
       if (!effectiveFrom || (!scheduleDraftContinuous.value && (!effectiveTo || effectiveTo < effectiveFrom))) {
         alert('กรุณากำหนดวันเริ่มใช้ และวันสิ้นสุดที่ไม่ก่อนวันเริ่ม');
+        return;
+      }
+      const gddlViolations = scheduleDraftGddlViolations(draft, effectiveFrom);
+      if (gddlViolations.length) {
+        alert('ยังอนุมัติ Draft ต่อเนื่องไม่ได้ เพราะตรวจพบปัญหา GDDL หรือข้อมูลตารางก่อนวันเริ่มไม่ครบ:\n'
+          + gddlViolations.slice(0, 10).map(item => `${item.name}: ${item.reason}`).join('\n'));
         return;
       }
       const confirmed = confirm(`อนุมัติ “${draft.name}” เป็นตารางแม่แบบ ${scheduleDraftContinuous.value ? 'แบบใช้ต่อเนื่องไม่กำหนดวันสิ้นสุด' : `ตั้งแต่ ${formatDisplayDate(effectiveFrom)} ถึง ${formatDisplayDate(effectiveTo)}`}?\n\nระบบจะใช้แพตเทิร์น 28 วันนี้กับทุกรอบที่อยู่ในช่วงดังกล่าวโดยอัตโนมัติ ไม่ต้องยืนยันซ้ำรายเดือน`);
