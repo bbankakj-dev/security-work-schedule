@@ -3891,14 +3891,16 @@ createApp({
       if (!patternRows.size && !patternRowsByNo.size) return rows;
       const cycleDays = getCycleDays(cycle);
       for (const target of rows) {
-        if (target.isSpare || Number(target.no) === 40 || /fire\s*man/i.test(String(target.position || ''))) continue;
+        // A vacant contracted position may also be tagged isSpare for display;
+        // only the dedicated No.40 relief-pool row is excluded here.
+        if (Number(target.no) === 40 || /spare\s*relief\s*pool/i.test(String(target.position || '')) || /fire\s*man/i.test(String(target.position || ''))) continue;
         for (let index = 0; index < cycleDays.length; index++) {
           const date = cycleDays[index].dateString;
           if (date < plan.effectiveFrom || (plan.effectiveTo && date > plan.effectiveTo)) continue;
           const person = rowOnDate(target, date);
           const code = String(person?.code || target.code || '').trim();
           let patternRow = patternRows.get(code);
-          if (!patternRow && (person?.isSpare || target.isSpare || !code)) {
+          if (!patternRow && !code) {
             const byNo = patternRowsByNo.get(Number(target.no));
             const targetPosition = String(person?.position || target.position || '').trim().replace(/\s+/g, ' ').toLowerCase();
             const patternPosition = String(byNo?.position || '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -4059,9 +4061,9 @@ createApp({
           const rows = adminEditDraftRows.value[cycleId] || [];
           const matches = rows.filter(row => {
             const person = rowOnDate(row, date);
-            if (!person || person.isSpare || row.isSpare || Number(row.no) === 40) return false;
+            if (!person || Number(row.no) === 40 || /spare\s*relief\s*pool/i.test(String(person.position || row.position || ''))) return false;
             const targetCode = String(person.code || row.code || '').trim();
-            if (code && code !== '-') return targetCode === code;
+            if (code && code !== '-') return !person.isSpare && !row.isSpare && targetCode === code;
             const targetPosition = String(person.position || row.position || '').trim().replace(/\s+/g, ' ').toLowerCase();
             return !targetCode && Number(row.no) === Number(draftRow.no) && targetPosition === draftPosition;
           });
