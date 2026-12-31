@@ -3922,6 +3922,14 @@ createApp({
         if (direct && !hasEmployeeCode(direct.code)
           && positionKey(direct.position) === targetPosition) return direct;
 
+        // Drafts may reorder code-less vacancy rows. If there is exactly one
+        // vacancy pattern for this position, use it even when its display No.
+        // differs from the live table. Keep ambiguous positions on the
+        // historical shift-signature path below.
+        const samePositionPatterns = plan.rows.filter(row => !hasEmployeeCode(row.code)
+          && positionKey(row.position) === targetPosition);
+        if (samePositionPatterns.length === 1) return samePositionPatterns[0];
+
         // When a vacancy/reduced slot was moved to another display No. in the
         // Draft, match it by its unchanged pre-transition shift signature.
         // D/N/H before effectiveFrom are historical identity clues; blank
@@ -4211,6 +4219,10 @@ createApp({
       if (!scheduleEditMode.value) return;
 
       const conflicts = [], unmatched = [], planned = [];
+      const hasEmployeeCode = value => {
+        const normalized = String(value || '').trim();
+        return !!normalized && !/^[-–—]+$/.test(normalized);
+      };
       const datesToApply = adminEditDays.value.map(day => day.dateString).filter(date => date >= effectiveDate && date <= adminEditEndDate.value);
       for (const draftRow of draft.rows) {
         const code = String(draftRow.code || '').trim();
@@ -4229,8 +4241,20 @@ createApp({
             const targetCode = String(person.code || row.code || '').trim();
             if (code && code !== '-') return !person.isSpare && !row.isSpare && targetCode === code;
             const targetPosition = String(person.position || row.position || '').trim().replace(/\s+/g, ' ').toLowerCase();
-            return !targetCode && Number(row.no) === Number(draftRow.no) && targetPosition === draftPosition;
+            return !hasEmployeeCode(targetCode) && Number(row.no) === Number(draftRow.no) && targetPosition === draftPosition;
           });
+          if ((!code || code === '-') && matches.length === 0) {
+            // Vacant rows can move in a Draft. Match by position only when
+            // there is one unambiguous live vacancy of that position.
+            const samePositionVacancies = rows.filter(row => {
+              const person = rowOnDate(row, date);
+              if (!person || Number(row.no) === 40 || /spare\s*relief\s*pool/i.test(String(person.position || row.position || ''))) return false;
+              const targetCode = String(person.code || row.code || '').trim();
+              const targetPosition = String(person.position || row.position || '').trim().replace(/\s+/g, ' ').toLowerCase();
+              return !hasEmployeeCode(targetCode) && targetPosition === draftPosition;
+            });
+            if (samePositionVacancies.length === 1) matches.push(samePositionVacancies[0]);
+          }
           if (matches.length !== 1) { (matches.length ? conflicts : unmatched).push(`${label} · ${formatDisplayDate(date)}`); continue; }
           const cycle = payrollCycles.value.find(item => item.id === cycleId);
           if (!cycle) { unmatched.push(`${code} · ${formatDisplayDate(date)}`); continue; }
