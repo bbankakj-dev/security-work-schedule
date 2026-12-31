@@ -3853,6 +3853,9 @@ createApp({
         const weekday = new Date(y, m - 1, d).getDay();
         let dayCount = 0, nightCount = 0;
         for (const row of draft.rows || []) {
+          // Fireman leave rotation is owned by the Master engine, not the
+          // reusable 4-week roster template.
+          if (/fire\s*man/i.test(String(row.position || ''))) continue;
           const shift = String((row.shifts || []).find(item => item.date === date)?.shift || '').toUpperCase();
           if (shift === 'D' || shift === 'PH') dayCount++;
           if (shift === 'N') nightCount++;
@@ -3886,7 +3889,7 @@ createApp({
       if (!patternRows.size) return rows;
       const cycleDays = getCycleDays(cycle);
       for (const target of rows) {
-        if (target.isSpare || Number(target.no) === 40) continue;
+        if (target.isSpare || Number(target.no) === 40 || /fire\s*man/i.test(String(target.position || ''))) continue;
         for (let index = 0; index < cycleDays.length; index++) {
           const date = cycleDays[index].dateString;
           if (date < plan.effectiveFrom || (plan.effectiveTo && date > plan.effectiveTo)) continue;
@@ -3989,7 +3992,7 @@ createApp({
       const datesToApply = adminEditDays.value.map(day => day.dateString).filter(date => date >= effectiveDate && date <= adminEditEndDate.value);
       for (const draftRow of draft.rows) {
         const code = String(draftRow.code || '').trim();
-        if (!code || code === '-') continue;
+        if (!code || code === '-' || /fire\s*man/i.test(String(draftRow.position || ''))) continue;
         for (const date of datesToApply) {
           const shift = String(scheduleDraftShiftForDate(draftRow, date, draft, repeatDays) || '').trim().toUpperCase();
           if (!['D','N','H','PH','L'].includes(shift)) { unmatched.push(`${code} · ${formatDisplayDate(date)} (ไม่มีวันต้นแบบ)`); continue; }

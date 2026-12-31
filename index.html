@@ -606,7 +606,7 @@
             <div class="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h3 class="font-bold text-violet-950">คลัง Draft ตารางเวร</h3>
-                <p class="text-xs text-violet-900">Draft จะยังไม่กระทบตารางจน Admin อนุมัติ · เมื่ออนุมัติแพตเทิร์น 28 วันที่ตรวจแล้ว ระบบจะใช้กับทุกรอบในช่วงวันที่กำหนดโดยอัตโนมัติ · จับคู่ตามรหัสพนักงาน</p>
+                <p class="text-xs text-violet-900">Draft จะยังไม่กระทบตารางจน Admin อนุมัติ · เมื่ออนุมัติแพตเทิร์น 28 วันที่ตรวจแล้ว ระบบจะใช้กับทุกรอบในช่วงวันที่กำหนดโดยอัตโนมัติ · Fireman คงสูตรหมุนวันหยุดจาก Master</p>
               </div>
               <button @click="loadScheduleDrafts" :disabled="scheduleDraftBusy" class="rounded border border-violet-300 bg-white px-3 py-1.5 text-xs font-semibold disabled:opacity-50">{{ scheduleDraftBusy ? 'กำลังโหลด…' : 'โหลด Draft' }}</button>
             </div>
