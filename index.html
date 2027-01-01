@@ -1850,6 +1850,7 @@
           <summary class="font-bold cursor-pointer text-sky-900">1. สรุปยอดจริงเทียบสัญญา</summary>
           <div class="flex justify-end gap-2 my-2">
             <button @click="invoice.exportExcel('comparison')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 1</button>
+            <button @click="invoice.printReport('comparison')" class="bg-amber-500 text-slate-950 rounded px-3 py-1 text-xs">พิมพ์ / PDF หัวข้อ 1</button>
           </div>
           <p class="text-xs text-slate-600 my-2">แต่ละตำแหน่งแสดงตามแผนและปฏิบัติจริงแยก D/N รวมการสลับจุดและสแปร์แล้ว จุด R และรอสรุปยอดแสดงแยกจากยอดจริง</p>
           <p class="text-xs text-sky-800">ช่วงวันที่อ้างอิงจากช่วงวางบิลแยก PO ด้านบน รวมถึง PO ที่ตัดรอบสิ้นเดือน</p>
@@ -1881,6 +1882,7 @@
           <summary class="font-bold cursor-pointer text-emerald-900">2. ตรวจจุดรายวัน</summary>
           <div class="flex justify-end gap-2 my-2">
             <button @click="invoice.exportExcel('daily')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 2</button>
+            <button @click="invoice.printReport('daily')" class="bg-amber-500 text-slate-950 rounded px-3 py-1 text-xs">พิมพ์ / PDF หัวข้อ 2</button>
           </div>
           <p class="text-xs text-slate-600 my-2">จำนวนจุดอ้างอิงแผนของแต่ละวัน รวมจุดที่ลด R ไว้ในยอดวางบิลเต็ม</p>
           <div v-for="d in invoice.result.daily" :key="d.date" class="text-xs border-b py-1 text-slate-600">
@@ -1892,12 +1894,14 @@
           <h3 class="font-bold text-indigo-900 bg-indigo-100 rounded-lg px-3 py-2">3. สรุปยอดวางบิลแยก PO</h3>
           <div class="flex gap-2">
             <button @click="invoice.exportExcel('po')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 3</button>
+            <button @click="invoice.printReport('po')" class="bg-amber-500 text-slate-950 rounded px-3 py-1 text-xs">พิมพ์ / PDF หัวข้อ 3</button>
           </div>
         </div>
         <div v-for="p in invoice.poTotals" :key="p.po" :data-invoice-po="p.po" class="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
           <h3 class="font-bold text-slate-800">PO {{ p.number }} · {{ p.name }} · {{ p.totals.qty }} คน ({{ invoice.periodLabel(p) }})</h3>
           <div class="flex justify-end gap-2">
             <button @click="invoice.exportExcel('po:'+p.po)" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export PO นี้</button>
+            <button @click="invoice.printReport('po:'+p.po)" class="bg-amber-500 text-slate-950 rounded px-3 py-1 text-xs">พิมพ์ / PDF PO นี้</button>
           </div>
           <div class="overflow-x-auto">
             <table class="w-full text-xs border-collapse whitespace-nowrap">
@@ -1913,11 +1917,12 @@
             </table>
           </div>
         </div>
-        <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-4 font-bold">รวมยอดวางบิล {{ invoice.money(invoice.result.totals.net) }} บาท · ลดหนี้ {{ invoice.money(invoice.result.totals.deduction) }} บาท</div>
+        <div data-invoice-section="po-total" class="bg-emerald-50 border border-emerald-200 rounded-xl p-4 font-bold">รวมยอดวางบิล {{ invoice.money(invoice.result.totals.net) }} บาท · ลดหนี้ {{ invoice.money(invoice.result.totals.deduction) }} บาท</div>
         <details data-invoice-section="formula" class="bg-violet-50 rounded-xl border border-violet-300 p-4">
           <summary class="font-bold cursor-pointer text-violet-900">4. วิธีคำนวณลดหนี้รายตำแหน่ง</summary>
           <div class="flex justify-end gap-2 my-2">
             <button @click="invoice.exportExcel('formula')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 4</button>
+            <button @click="invoice.printReport('formula')" class="bg-amber-500 text-slate-950 rounded px-3 py-1 text-xs">พิมพ์ / PDF หัวข้อ 4</button>
           </div>
           <p class="text-sm text-slate-600">ทุกตำแหน่งใช้จำนวนวันปฏิทินของรอบ 23–22 เป็นตัวหาร รวมวันเสาร์และอาทิตย์</p>
           <div v-for="r in invoice.result.items.filter(x => x.id === 'reception' || x.missing || x.reduced || x.pending)" :key="r.id" class="py-2 border-b text-sm">
@@ -1934,6 +1939,7 @@
           <summary class="font-bold cursor-pointer text-amber-900">5. รายละเอียดจุดขาดและลดจุด</summary>
           <div class="flex justify-end gap-2 my-2">
             <button @click="invoice.exportExcel('shortages')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 5</button>
+            <button @click="invoice.printReport('shortages')" class="bg-amber-500 text-slate-950 rounded px-3 py-1 text-xs">พิมพ์ / PDF หัวข้อ 5</button>
           </div>
           <p class="text-xs text-slate-600 my-2">คิดลดหนี้เฉพาะจุดขาดหลังจบกะ R วางบิลเต็ม ส่วนกะที่ยังไม่จบรอสรุปยอด</p>
           <div v-for="r in invoice.result.items.filter(x => x.details.length)" :key="r.id" class="text-sm py-1 border-b">
@@ -1946,11 +1952,13 @@
           <summary class="font-bold cursor-pointer text-orange-900">6. สรุปรายละเอียดในใบลดหนี้ - ขาดจุด ตาม PO</summary>
           <div class="flex justify-end gap-2 my-2">
             <button @click="invoice.exportExcel('credit')" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export หัวข้อ 6</button>
+            <button @click="invoice.printReport('credit')" class="bg-amber-500 text-slate-950 rounded px-3 py-1 text-xs">พิมพ์ / PDF หัวข้อ 6</button>
           </div>
           <section v-for="(p,i) in invoice.poTotals" :key="p.po" :data-credit-po="p.po" class="bg-white border border-orange-200 rounded-lg p-3 my-3">
             <h3 class="font-bold bg-amber-200 p-2">PO {{ i+1 }} · {{ p.number }} · {{ p.name }} · {{ p.totals.qty }} คน ({{ invoice.periodLabel(p) }})</h3>
             <div class="flex justify-end gap-2 my-2">
               <button @click="invoice.exportExcel('credit:'+p.po)" class="bg-emerald-700 text-white rounded px-3 py-1 text-xs">Export PO นี้</button>
+              <button @click="invoice.printReport('credit:'+p.po)" class="bg-amber-500 text-slate-950 rounded px-3 py-1 text-xs">พิมพ์ / PDF PO นี้</button>
             </div>
             <div class="overflow-x-auto">
               <table class="w-full text-sm border-collapse">

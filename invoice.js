@@ -487,7 +487,7 @@ function createInvoiceSummary({ ref, computed, days, cycleContext, cycleId, dayN
     const all = [...root.querySelectorAll('[data-invoice-section], [data-invoice-po]')];
     if (section.startsWith('po:')) return all.filter(el => el.dataset.invoicePo === section.slice(3));
     if (section.startsWith('credit:')) return [...root.querySelectorAll('[data-credit-po]')].filter(el => el.dataset.creditPo === section.slice(7));
-    if (section === 'po') return all.filter(el => el.dataset.invoiceSection === 'po' || el.dataset.invoicePo);
+    if (section === 'po') return all.filter(el => el.dataset.invoiceSection === 'po' || el.dataset.invoiceSection === 'po-total' || el.dataset.invoicePo);
     return section ? all.filter(el => el.dataset.invoiceSection === section) : all;
   }
   function screenPrint(section) {
